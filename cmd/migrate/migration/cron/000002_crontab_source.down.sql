@@ -1,0 +1,1 @@
+ALTER TABLE "__PREFIX__crontabs" DROP COLUMN IF EXISTS "source";

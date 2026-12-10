@@ -1,0 +1,23 @@
+name: 任务标识
+title: 任务标题
+handler: 任务处理器
+cronExpr: cron 表达式
+params: 任务参数
+paramsTip: 'JSON 格式，可为空，如 ｛"keep_days": 30｝'
+source: 来源
+sourceCode: 代码
+sourceManual: 手动
+status: 状态
+lastRunAt: 上次执行时间
+remark: 备注
+run: 立即执行
+log: 执行日志
+logOf: 的执行日志
+duration: 耗时
+message: 输出信息
+startedAt: 开始时间
+executeStatus: 执行状态
+success: 成功
+fail: 失败
+cronExprTip: 支持标准 5 段（分）或 6 段（秒）表达式，如 0 3 * * * 或 */5 * * * * *
+nameTip: 唯一标识，建议使用小写字母与下划线

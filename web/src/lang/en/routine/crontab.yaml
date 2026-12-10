@@ -1,0 +1,23 @@
+name: Name
+title: Title
+handler: Handler
+cronExpr: Cron Expression
+params: Params
+paramsTip: 'JSON format, optional, e.g. ｛"keep_days": 30｝'
+source: Source
+sourceCode: Code
+sourceManual: Manual
+status: Status
+lastRunAt: Last Run At
+remark: Remark
+run: Run Now
+log: Execution Logs
+logOf: ' Execution Logs'
+duration: Duration
+message: Message
+startedAt: Started At
+executeStatus: Status
+success: Success
+fail: Fail
+cronExprTip: Supports standard 5-field (minute) or 6-field (second) expressions, e.g. 0 3 * * * or */5 * * * * *
+nameTip: Unique identifier, lowercase letters and underscores recommended
