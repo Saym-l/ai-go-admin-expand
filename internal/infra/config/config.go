@@ -54,6 +54,7 @@ type TokenExpireConfig struct {
 type TokenConfig struct {
 	Driver string            `mapstructure:"driver"`
 	Expire TokenExpireConfig `mapstructure:"expire"`
+	Redis  RedisConfig       `mapstructure:"redis"`
 }
 
 // 图标元数据配置
@@ -111,6 +112,43 @@ type DatabaseConfig struct {
 	Read   ReadConfig
 }
 
+// 内存缓存驱动配置
+type MemoryCacheConfig struct {
+	CleanupInterval int `mapstructure:"cleanup_interval"`
+}
+
+// Redis 连接配置（顶层 redis 段与 cache/queue/token 各自 redis 段共用；
+// 各组件段的零值字段继承顶层 redis 段，非零字段视为显式覆盖）
+type RedisConfig struct {
+	Host     string
+	Port     int
+	Password string
+	DB       int
+	PoolSize int `mapstructure:"pool_size"`
+}
+
+// 缓存配置
+type CacheConfig struct {
+	Driver string            `mapstructure:"driver"`
+	Prefix string            `mapstructure:"prefix"`
+	Memory MemoryCacheConfig `mapstructure:"memory"`
+	Redis  RedisConfig       `mapstructure:"redis"`
+}
+
+// 队列消费者配置
+type QueueWorkerConfig struct {
+	Enabled     bool           `mapstructure:"enabled"`
+	Concurrency int            `mapstructure:"concurrency"`
+	Queues      map[string]int `mapstructure:"queues"`
+}
+
+// 队列配置
+type QueueConfig struct {
+	Redis  RedisConfig       `mapstructure:"redis"`
+	Worker QueueWorkerConfig `mapstructure:"worker"`
+	Retry  int               `mapstructure:"retry"`
+}
+
 // 接口节流配置
 type ThrottleConfig struct {
 	Enabled            bool                `mapstructure:"enabled"`
@@ -136,6 +174,9 @@ type Config struct {
 	Upload   UploadConfig
 	CDN      CDNConfig
 	Throttle ThrottleConfig
+	Redis    RedisConfig
+	Cache    CacheConfig
+	Queue    QueueConfig
 }
 
 var (
@@ -165,12 +206,22 @@ func Init() error {
 			}
 		}
 
-		// 加载根目录 .env.yaml 环境配置文件（读取外置文件覆盖，并非嵌入了二进制的文件）
-		if f, err := os.Open(".env.yaml"); err == nil {
+		// 加载外置环境配置文件（读取外置文件覆盖，并非嵌入了二进制的文件）：
+		// 默认根目录 .env.yaml（不存在不报错）；CONFIG_FILE 环境变量指定时替代之（显式指定必须存在）
+		// docker 部署经 CONFIG_FILE 加载 deploy/config.docker.yaml，与本地 .env.yaml 互不干扰
+		configFile := ".env.yaml"
+		explicit := false
+		if cf := os.Getenv("CONFIG_FILE"); cf != "" {
+			configFile = cf
+			explicit = true
+		}
+		if f, err := os.Open(configFile); err == nil {
 			defer f.Close()
 			if err := vip.MergeConfig(f); err != nil {
-				return fmt.Errorf("merge config file .env.yaml: %w", err)
+				return fmt.Errorf("merge config file %s: %w", configFile, err)
 			}
+		} else if explicit {
+			return fmt.Errorf("open config file %s: %w", configFile, err)
 		}
 
 		// 支持环境变量覆盖
@@ -181,8 +232,38 @@ func Init() error {
 		if err := vip.Unmarshal(config); err != nil {
 			return fmt.Errorf("unmarshal config: %w", err)
 		}
+
+		mergeRedisFallback()
 	}
 	return nil
+}
+
+// mergeRedisFallback 各组件（cache/queue/token）redis 段的零值字段继承顶层 redis 段
+//
+// 零值即视为未配置：故无法显式覆盖为「空密码/db 0」等零值本身，
+// 如需完全独立的连接（如另一实例），字段自然非零不受影响。
+func mergeRedisFallback() {
+	base := config.Redis
+	merge := func(target *RedisConfig) {
+		if target.Host == "" {
+			target.Host = base.Host
+		}
+		if target.Port == 0 {
+			target.Port = base.Port
+		}
+		if target.Password == "" {
+			target.Password = base.Password
+		}
+		if target.DB == 0 {
+			target.DB = base.DB
+		}
+		if target.PoolSize == 0 {
+			target.PoolSize = base.PoolSize
+		}
+	}
+	merge(&config.Cache.Redis)
+	merge(&config.Queue.Redis)
+	merge(&config.Token.Redis)
 }
 
 // GetSection 将指定的顶级配置键解码为泛型结构体

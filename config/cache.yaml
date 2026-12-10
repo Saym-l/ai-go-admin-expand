@@ -1,0 +1,20 @@
+# 缓存配置
+# memory 驱动数据仅存于当前进程内存，仅适用单实例部署；
+# 多实例（多副本）部署请使用 redis 驱动，否则各实例间缓存数据不共享（如验证码无法跨实例校验）
+cache:
+  # 缓存驱动: memory|redis
+  driver: memory
+  # 缓存 key 前缀，多系统共用同一 Redis 时避免键冲突
+  prefix: "aigo:"
+  # 内存驱动配置
+  memory:
+    # 过期键清理周期（秒）
+    cleanup_interval: 60
+  # Redis 驱动连接（需 Redis 6.2+，一次性消费语义依赖 GETDEL 命令）
+  # 以下零值字段均继承顶层 redis 段，按需改为非零值覆盖（字段保留零值占位是 viper 环境变量覆盖的需要）
+  redis:
+    host: ""
+    port: 0
+    password: ""
+    db: 0
+    pool_size: 0

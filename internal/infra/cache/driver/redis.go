@@ -1,0 +1,64 @@
+package driver
+
+import (
+	"context"
+	"errors"
+	"net"
+	"strconv"
+	"time"
+
+	"github.com/redis/go-redis/v9"
+)
+
+// Redis 缓存驱动，数据存于 Redis，支持多实例部署共享
+type Redis struct {
+	client *redis.Client
+}
+
+// NewRedis 创建 Redis 缓存驱动（go-redis 懒连接，构造时不建立连接）
+func NewRedis(host string, port int, password string, db int, poolSize int) *Redis {
+	client := redis.NewClient(&redis.Options{
+		Addr:     net.JoinHostPort(host, strconv.Itoa(port)),
+		Password: password,
+		DB:       db,
+		PoolSize: poolSize,
+	})
+	return &Redis{client: client}
+}
+
+// Get 获取键值，ok=false 表示键不存在或已过期
+func (r *Redis) Get(ctx context.Context, key string) ([]byte, bool, error) {
+	val, err := r.client.Get(ctx, key).Bytes()
+	if errors.Is(err, redis.Nil) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	return val, true, nil
+}
+
+// Set 设置键值，ttl<=0 表示永不过期（与 Redis SET 语义一致）
+func (r *Redis) Set(ctx context.Context, key string, val []byte, ttl time.Duration) error {
+	if ttl < 0 {
+		ttl = 0
+	}
+	return r.client.Set(ctx, key, val, ttl).Err()
+}
+
+// Delete 删除键，键不存在时不报错
+func (r *Redis) Delete(ctx context.Context, key string) error {
+	return r.client.Del(ctx, key).Err()
+}
+
+// GetDelete 原子地获取并删除键（一次性消费语义），依赖 Redis 6.2+ 的 GETDEL 命令
+func (r *Redis) GetDelete(ctx context.Context, key string) ([]byte, bool, error) {
+	val, err := r.client.GetDel(ctx, key).Bytes()
+	if errors.Is(err, redis.Nil) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	return val, true, nil
+}
