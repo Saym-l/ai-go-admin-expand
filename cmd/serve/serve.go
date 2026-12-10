@@ -6,8 +6,12 @@ import (
 
 	"github.com/ai-go-hub/ai-go-admin/internal/infra/config"
 	"github.com/ai-go-hub/ai-go-admin/internal/infra/database"
+	"github.com/ai-go-hub/ai-go-admin/internal/infra/queue"
+	_ "github.com/ai-go-hub/ai-go-admin/internal/infra/queue/jobs" // 空白导入注册队列任务处理器
 	"github.com/ai-go-hub/ai-go-admin/internal/middleware"
 	"github.com/ai-go-hub/ai-go-admin/internal/router"
+	"github.com/ai-go-hub/ai-go-admin/internal/task"
+	_ "github.com/ai-go-hub/ai-go-admin/internal/task/jobs" // 空白导入注册内置任务处理器
 
 	"github.com/gin-gonic/gin"
 	"github.com/spf13/cobra"
@@ -41,6 +45,18 @@ func Run(cmd *cobra.Command, args []string) error {
 	// 初始化数据库连接
 	if err := database.Init(); err != nil {
 		return fmt.Errorf("初始化数据库: %w", err)
+	}
+
+	// 启动定时任务调度器
+	if err := task.Manager().Start(); err != nil {
+		return fmt.Errorf("启动定时任务调度器: %w", err)
+	}
+
+	// 内嵌启动队列消费者（独立 worker 部署形态下经 queue.worker.enabled=false 关闭）
+	if config.Get().Queue.Worker.Enabled {
+		if err := queue.Manager().StartWorker(); err != nil {
+			return fmt.Errorf("启动队列消费者: %w", err)
+		}
 	}
 
 	engine := gin.Default()

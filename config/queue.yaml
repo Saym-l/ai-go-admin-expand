@@ -1,0 +1,23 @@
+# 队列配置（asynq，Redis 驱动）
+# 注意：启用队列功能后 Redis 成为必需组件（与缓存的 memory/redis 可选驱动不同，队列无内存驱动）
+# 本地开发若不使用队列，可将 worker.enabled 设为 false 且业务代码不入队，此时无需 Redis（Client 懒初始化）
+queue:
+  # Redis 连接配置：以下零值字段均继承顶层 redis 段，按需改为非零值覆盖
+  # （字段保留零值占位是 viper 环境变量覆盖的需要）
+  redis:
+    host: ""
+    port: 0
+    password: ""
+    db: 0
+    pool_size: 0
+  # 消费者（worker）配置
+  worker:
+    # serve 是否内嵌 worker；使用独立 worker 进程（./aigo worker）部署时设为 false
+    enabled: true
+    # 消费并发数（worker goroutine 数）
+    concurrency: 10
+    # 队列名: 权重（加权优先级，多队列时按权重比例分配消费机会）
+    queues:
+      default: 1
+  # 任务失败默认重试次数（asynq 内置指数退避，重试耗尽后进入 archive 死信）
+  retry: 3

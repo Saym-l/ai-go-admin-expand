@@ -82,8 +82,13 @@ func extractAdmin(c *gin.Context) (*dto.AdminSession, string) {
 		return nil, "请先登录"
 	}
 
+	return ValidateAdminToken(c, parts[1])
+}
+
+// ValidateAdminToken 校验令牌字符串并构建管理员会话，返回 (会话信息, 错误消息)
+func ValidateAdminToken(c *gin.Context, tokenStr string) (*dto.AdminSession, string) {
 	// 校验令牌
-	tk, err := token.Manager().Get(c.Request.Context(), parts[1])
+	tk, err := token.Manager().Get(c.Request.Context(), tokenStr)
 	if err != nil || tk == nil || time.Now().After(tk.ExpiredAt) {
 		return nil, "身份认证令牌失效，请重新登录"
 	}
@@ -107,5 +112,5 @@ func extractAdmin(c *gin.Context) (*dto.AdminSession, string) {
 		return nil, "账号已被禁用"
 	}
 
-	return &dto.AdminSession{Admin: admin, Token: parts[1]}, ""
+	return &dto.AdminSession{Admin: admin, Token: tokenStr}, ""
 }

@@ -8,6 +8,7 @@ import (
 
 	"github.com/ai-go-hub/ai-go-admin/cmd/migrate"
 	"github.com/ai-go-hub/ai-go-admin/cmd/serve"
+	"github.com/ai-go-hub/ai-go-admin/cmd/worker"
 
 	"github.com/spf13/cobra"
 )
@@ -24,6 +25,7 @@ func main() {
 	}
 	root.AddCommand(serve.NewCommand())
 	root.AddCommand(migrate.NewCommand())
+	root.AddCommand(worker.NewCommand())
 
 	if err := root.Execute(); err != nil {
 		fmt.Fprintln(os.Stderr, "错误: ", err)
