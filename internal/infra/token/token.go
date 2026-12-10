@@ -69,6 +69,11 @@ func (m *Service) Clear(ctx context.Context, userID uint, tokenType string) erro
 	return m.driver.Clear(ctx, userID, tokenType)
 }
 
+// ClearExpired 清除全部过期令牌
+func (m *Service) ClearExpired(ctx context.Context) error {
+	return m.driver.ClearExpired(ctx)
+}
+
 // sha256Hex 返回 raw 的 SHA256 十六进制字符串
 func sha256Hex(raw string) string {
 	sum := sha256.Sum256([]byte(raw))
@@ -93,6 +98,9 @@ func Manager() *Service {
 // NewDriver 创建存储驱动
 func NewDriver(name string) Driver {
 	switch name {
+	case "redis":
+		cfg := config.Get().Token.Redis
+		return driver.NewRedis(cfg.Host, cfg.Port, cfg.Password, cfg.DB, cfg.PoolSize)
 	default:
 		return driver.NewDatabase()
 	}

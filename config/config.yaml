@@ -13,7 +13,18 @@ server:
   admin_base_route_path: /admin
 
 token:
-  driver: database
+  # 令牌存储驱动: redis|database
+  # redis 驱动依赖 Redis（连接默认继承顶层 redis 段），令牌 TTL 到期自动失效无需清理，多实例部署必须；
+  # database 驱动存入数据库 tokens 表，无 Redis 的极简部署可用
+  driver: redis
+  # redis 驱动连接：以下零值字段均继承顶层 redis 段，按需改为非零值覆盖
+  # （字段保留零值占位是 viper 环境变量覆盖的需要）
+  redis:
+    host: ""
+    port: 0
+    password: ""
+    db: 0
+    pool_size: 0
   expire:
     admin: 72           # 管理员 token 有效期，单位: 小时（3 天）
     admin_remember: 720 # 管理员 token 有效期（记住登录），单位: 小时（30 天）

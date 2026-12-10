@@ -1,0 +1,10 @@
+# 顶层共用 Redis 连接配置
+# cache / queue / token 的 redis 连接默认整体继承此配置；
+# 各组件下的 redis 段可逐字段覆盖（零值字段继承此处，非零字段视为显式配置）
+# 注意：继承按零值判断，故无法在组件级显式覆盖回「空密码 / db 0」等零值本身
+redis:
+  host: 127.0.0.1
+  port: 6379
+  password: ""
+  db: 0
+  pool_size: 10

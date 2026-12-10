@@ -1,0 +1,29 @@
+# docker compose 部署专用配置（入库），经 CONFIG_FILE 加载并替代 .env.yaml 层
+#
+# 分层语义：嵌入 config/*.yaml（框架默认）< 本文件（容器特化结构配置）< compose environment（凭据等部署变量）
+# 故本文件只写与框架默认不同且非敏感的项；数据库账号/密码等凭据由 compose environment 经 shell 变量插值注入，
+# 本地开发不受影响（无 CONFIG_FILE 时仍读根目录 .env.yaml）
+
+server:
+  # 信任 docker 内网代理（nginx），确保限流/日志取到真实客户端 IP
+  trusted_proxies:
+    - 172.16.0.0/12
+    - 10.0.0.0/8
+    - 192.168.0.0/16
+
+database:
+  write:
+    host: postgres
+    port: 5432
+    sslmode: disable
+
+# 顶层共用 Redis 连接：cache/queue/token 继承于此
+redis:
+  host: redis
+  port: 6379
+
+cache:
+  # 多实例共享（验证码等）必须 redis 驱动
+  driver: redis
+
+# token.driver 框架默认即 redis，queue.worker.enabled 默认开启，无需重复声明

@@ -1,0 +1,68 @@
+services:
+  postgres:
+    image: postgres:19-alpine
+    container_name: aigo-postgres
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-aigo}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-aigo123456}
+      POSTGRES_DB: ${POSTGRES_DB:-aigo}
+      TZ: Asia/Shanghai
+    volumes:
+      - pg_data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    restart: unless-stopped
+
+  app:
+    build:
+      context: .
+      target: app
+    container_name: aigo-app
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      # 容器特化结构配置统一经 CONFIG_FILE 加载 deploy/config.docker.yaml（优先级低于此处环境变量）
+      CONFIG_FILE: /app/config.docker.yaml
+      # 凭据/部署变量：跟随 POSTGRES_* shell 变量插值，不入库
+      DATABASE_WRITE_USER: ${POSTGRES_USER:-aigo}
+      DATABASE_WRITE_PASSWORD: ${POSTGRES_PASSWORD:-aigo123456}
+      DATABASE_WRITE_DBNAME: ${POSTGRES_DB:-aigo}
+    volumes:
+      - upload_data:/app/static/upload
+      # docker 专用配置文件（入库，必存在；只读挂载）
+      - ./deploy/config.docker.yaml:/app/config.docker.yaml:ro
+    restart: unless-stopped
+
+  web:
+    build:
+      context: .
+      target: web
+    container_name: aigo-web
+    depends_on:
+      - app
+    ports:
+      - "${WEB_PORT:-8080}:80"
+    restart: unless-stopped
+
+  redis:
+    image: redis:8-alpine
+    container_name: aigo-redis
+    # 映射到宿主机便于本地开发直连（仅绑回环避免公网暴露）；容器内服务间访问不受影响
+    ports:
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    restart: unless-stopped
+
+volumes:
+  pg_data:
+  upload_data:

@@ -1,0 +1,29 @@
+.git
+.idea
+.vscode
+
+# 文档与本地配置
+*.md
+.env.yaml
+*.local.*
+
+# 前端构建产物与依赖（镜像内重新安装/构建）
+web/node_modules
+web/dist
+
+# Go 构建产物与本地运行残留
+tmp
+bin
+*.exe
+*.test
+*.out
+log
+*.log
+
+# 其他
+docs
+memory
+.playwright-mcp
+.dockerignore
+docker-compose.yml
+Dockerfile
