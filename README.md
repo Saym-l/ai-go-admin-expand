@@ -8,21 +8,21 @@
 
 **🗄️ 缓存抽象层**
 
-- 内存 / Redis 双驱动可切换，泛型 API（`cache.Get[T]` / `cache.Set[T]`），key 自动前缀
+- 内存 / Redis 双驱动可切换，泛型 API（`cache.Get[T]` / `cache.Set[T]`），key 自动前缀；内存驱动支持 LRU 容量上限
 - 验证码存储已从数据库迁移至缓存，原子一次性消费语义
 - 多实例部署必须 Redis 驱动，单实例本地开发用内存驱动零依赖
 
 **⏰ 定时任务**
 
 - 支持**代码定义**（启动自动同步入库，定义字段代码说了算、启停状态后台说了算）与**后台创建**双模式
-- 秒级 cron 表达式、热更新无需重启、立即执行、执行日志落库、跨实例 advisory lock 防重复执行
+- 秒级 cron 表达式、热更新无需重启、立即执行、执行日志落库、跨实例 advisory lock 防重复执行；支持全局/单任务执行超时与优雅停止
 - 后台可视化管理（开发管理 → 定时任务）
 
 **📬 异步队列（asynq / Redis）**
 
 - 类型安全注册：`queue.Register[T](kind, handler)` 返回入队句柄，payload 编译期检查
 - serve 内嵌 worker（可关）与 `./aigo worker` 独立进程双形态，多实例天然竞争消费
-- 内置失败重试（指数退避）与死信 archive；后台内嵌 asynqmon 监控面板（开发管理 → 队列监控）
+- 内置失败重试（指数退避）与死信 archive；后台内嵌 asynqmon 监控面板（开发管理 → 队列监控）；worker 启动 Redis 探活并支持应用统一优雅退出
 - 与定时任务职责互补：cron 管「什么时候跑」，队列管「异步重活」
 
 **🔐 令牌存储**
@@ -98,7 +98,7 @@ config/*.yaml（框架默认，嵌入二进制，入库）
 
 要点：
 
-- **Redis 连接继承**：顶层 `redis` 段为共用配置，`cache.redis` / `queue.redis` / `token.redis` 的零值字段逐字段继承顶层，非零字段视为显式覆盖——同一实例零重复配置，也可按组件拆分
+- **Redis 连接继承**：顶层 `redis` 段为共用配置，`cache.redis` / `queue.redis` / `token.redis` 的零值字段逐字段继承顶层，非零字段视为显式覆盖；支持 Redis ACL 用户名与 TLS（系统 CA 校验）
 - **docker 部署**：`deploy/config.docker.yaml` 入库维护容器特化结构配置（volume 挂载，改后 `docker compose restart app` 生效）；数据库凭据等敏感项由 compose 经 shell 变量插值注入，不入库
 - **CONFIG_FILE**：显式指定的配置文件必须存在，否则启动报错（fail-fast）
 

@@ -13,6 +13,7 @@ type Crontab struct {
 	CronExpr  string     `gorm:"comment:cron 表达式（支持秒级可选）;type:varchar(64);not null;default:''" json:"cron_expr"`
 	Params    *string    `gorm:"comment:任务参数（JSON）;type:text" json:"params"`
 	Status    string     `gorm:"comment:状态:enable=启用,disable=禁用;type:varchar(64);not null;default:'enable'" json:"status"`
+	Timeout   int        `gorm:"comment:执行超时时间（秒，0=继承全局默认）;not null;default:0" json:"timeout"`
 	Source    string     `gorm:"comment:任务来源:code=代码定义,manual=后台创建;type:varchar(16);not null;default:'manual'" json:"source"`
 	LastRunAt *time.Time `gorm:"comment:上次执行时间" json:"last_run_at"`
 	Remark    *string    `gorm:"comment:备注;type:varchar(255)" json:"remark"`

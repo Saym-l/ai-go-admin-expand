@@ -3,6 +3,9 @@ title: Title
 handler: Handler
 cronExpr: Cron Expression
 params: Params
+timeout: Timeout
+inheritGlobal: Inherit Global
+timeoutTip: Seconds, 0 means inherit global default
 paramsTip: 'JSON format, optional, e.g. ｛"keep_days": 30｝'
 source: Source
 sourceCode: Code

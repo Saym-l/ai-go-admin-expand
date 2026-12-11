@@ -7,9 +7,11 @@ queue:
   redis:
     host: ""
     port: 0
+    username: ""
     password: ""
     db: 0
     pool_size: 0
+    tls_enabled: false
   # 消费者（worker）配置
   worker:
     # serve 是否内嵌 worker；使用独立 worker 进程（./aigo worker）部署时设为 false

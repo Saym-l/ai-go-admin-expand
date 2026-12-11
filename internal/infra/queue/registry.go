@@ -3,6 +3,7 @@ package queue
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sync"
 
@@ -43,6 +44,9 @@ func Register[T any](kind string, handler Handler[T]) Job[T] {
 	if kind == "" {
 		panic("queue: 任务类型名不能为空")
 	}
+	if handler == nil {
+		panic(fmt.Sprintf("queue: 任务类型 %q 处理器不能为空", kind))
+	}
 
 	registryMu.Lock()
 	defer registryMu.Unlock()
@@ -54,7 +58,8 @@ func Register[T any](kind string, handler Handler[T]) Job[T] {
 		handle: func(ctx context.Context, task *asynq.Task) error {
 			var payload T
 			if err := json.Unmarshal(task.Payload(), &payload); err != nil {
-				return fmt.Errorf("queue: 反序列化任务 %q 载荷: %w", kind, err)
+				// 载荷结构不合法重试也不会成功，直接入 archive
+				return fmt.Errorf("queue: 反序列化任务 %q 载荷: %w", kind, errors.Join(err, asynq.SkipRetry))
 			}
 			return handler(ctx, payload)
 		},

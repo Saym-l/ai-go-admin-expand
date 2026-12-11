@@ -10,11 +10,15 @@ cache:
   memory:
     # 过期键清理周期（秒）
     cleanup_interval: 60
+    # 最大缓存条目数，超出后按 LRU 淘汰；0 表示不限制
+    max_entries: 10000
   # Redis 驱动连接（需 Redis 6.2+，一次性消费语义依赖 GETDEL 命令）
   # 以下零值字段均继承顶层 redis 段，按需改为非零值覆盖（字段保留零值占位是 viper 环境变量覆盖的需要）
   redis:
     host: ""
     port: 0
+    username: ""
     password: ""
     db: 0
     pool_size: 0
+    tls_enabled: false

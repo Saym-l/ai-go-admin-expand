@@ -2,6 +2,7 @@ package config
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -115,16 +116,19 @@ type DatabaseConfig struct {
 // 内存缓存驱动配置
 type MemoryCacheConfig struct {
 	CleanupInterval int `mapstructure:"cleanup_interval"`
+	MaxEntries      int `mapstructure:"max_entries"`
 }
 
 // Redis 连接配置（顶层 redis 段与 cache/queue/token 各自 redis 段共用；
 // 各组件段的零值字段继承顶层 redis 段，非零字段视为显式覆盖）
 type RedisConfig struct {
-	Host     string
-	Port     int
-	Password string
-	DB       int
-	PoolSize int `mapstructure:"pool_size"`
+	Host       string
+	Port       int
+	Username   string
+	Password   string
+	DB         int
+	PoolSize   int  `mapstructure:"pool_size"`
+	TLSEnabled bool `mapstructure:"tls_enabled"`
 }
 
 // 缓存配置
@@ -147,6 +151,12 @@ type QueueConfig struct {
 	Redis  RedisConfig       `mapstructure:"redis"`
 	Worker QueueWorkerConfig `mapstructure:"worker"`
 	Retry  int               `mapstructure:"retry"`
+}
+
+// 定时任务配置
+type CronConfig struct {
+	// 默认执行超时时间（秒），0 表示不限制；任务记录可配置 timeout 覆盖
+	Timeout int `mapstructure:"timeout"`
 }
 
 // 接口节流配置
@@ -177,6 +187,7 @@ type Config struct {
 	Redis    RedisConfig
 	Cache    CacheConfig
 	Queue    QueueConfig
+	Cron     CronConfig
 }
 
 var (
@@ -234,6 +245,10 @@ func Init() error {
 		}
 
 		mergeRedisFallback()
+
+		if err := validateLoadedConfig(); err != nil {
+			return fmt.Errorf("validate config: %w", err)
+		}
 	}
 	return nil
 }
@@ -251,6 +266,9 @@ func mergeRedisFallback() {
 		if target.Port == 0 {
 			target.Port = base.Port
 		}
+		if target.Username == "" {
+			target.Username = base.Username
+		}
 		if target.Password == "" {
 			target.Password = base.Password
 		}
@@ -260,10 +278,84 @@ func mergeRedisFallback() {
 		if target.PoolSize == 0 {
 			target.PoolSize = base.PoolSize
 		}
+		if !target.TLSEnabled {
+			target.TLSEnabled = base.TLSEnabled
+		}
 	}
 	merge(&config.Cache.Redis)
 	merge(&config.Queue.Redis)
 	merge(&config.Token.Redis)
+}
+
+// validateLoadedConfig 校验已合并的配置，避免拼写错误或明显非法值在运行期静默降级
+func validateLoadedConfig() error {
+	var errs []error
+	add := func(err error) {
+		if err != nil {
+			errs = append(errs, err)
+		}
+	}
+
+	if config.Cache.Driver != "memory" && config.Cache.Driver != "redis" {
+		add(fmt.Errorf("cache.driver 仅支持 memory|redis，当前为 %q", config.Cache.Driver))
+	}
+	if config.Cache.Memory.CleanupInterval < 0 {
+		add(fmt.Errorf("cache.memory.cleanup_interval 不能为负数"))
+	}
+	if config.Cache.Memory.MaxEntries < 0 {
+		add(fmt.Errorf("cache.memory.max_entries 不能为负数"))
+	}
+	if config.Cache.Driver == "redis" {
+		add(validateRedisConfig("cache.redis", config.Cache.Redis))
+	}
+
+	if config.Token.Driver != "redis" && config.Token.Driver != "database" {
+		add(fmt.Errorf("token.driver 仅支持 redis|database，当前为 %q", config.Token.Driver))
+	}
+	if config.Token.Driver == "redis" {
+		add(validateRedisConfig("token.redis", config.Token.Redis))
+	}
+
+	if config.Queue.Retry < 0 {
+		add(fmt.Errorf("queue.retry 不能为负数"))
+	}
+	if config.Queue.Worker.Concurrency < 0 {
+		add(fmt.Errorf("queue.worker.concurrency 不能为负数"))
+	}
+	for name, weight := range config.Queue.Worker.Queues {
+		if strings.TrimSpace(name) == "" {
+			add(fmt.Errorf("queue.worker.queues 存在空队列名"))
+		}
+		if weight <= 0 {
+			add(fmt.Errorf("queue.worker.queues[%q] 权重必须大于 0", name))
+		}
+	}
+	if config.Queue.Worker.Enabled {
+		add(validateRedisConfig("queue.redis", config.Queue.Redis))
+	}
+
+	if config.Cron.Timeout < 0 {
+		add(fmt.Errorf("cron.timeout 不能为负数"))
+	}
+
+	return errors.Join(errs...)
+}
+
+// validateRedisConfig 校验 Redis 连接配置
+func validateRedisConfig(name string, cfg RedisConfig) error {
+	if strings.TrimSpace(cfg.Host) == "" {
+		return fmt.Errorf("%s.host 不能为空", name)
+	}
+	if cfg.Port < 1 || cfg.Port > 65535 {
+		return fmt.Errorf("%s.port 必须在 1-65535 之间", name)
+	}
+	if cfg.DB < 0 {
+		return fmt.Errorf("%s.db 不能为负数", name)
+	}
+	if cfg.PoolSize < 0 {
+		return fmt.Errorf("%s.pool_size 不能为负数", name)
+	}
+	return nil
 }
 
 // GetSection 将指定的顶级配置键解码为泛型结构体

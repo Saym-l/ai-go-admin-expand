@@ -8,9 +8,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"runtime/debug"
 	"sync"
 	"time"
+	"unicode/utf8"
 
+	"github.com/ai-go-hub/ai-go-admin/internal/infra/config"
 	"github.com/ai-go-hub/ai-go-admin/internal/infra/database"
 	"github.com/ai-go-hub/ai-go-admin/internal/model"
 	repoCrontab "github.com/ai-go-hub/ai-go-admin/internal/repository/admin/crontab"
@@ -72,6 +75,7 @@ type Job struct {
 	Params   map[string]any // 任务参数（入库序列化为 JSON，可为 nil）
 	Remark   string         // 备注（可为空）
 	Status   string         // 首次入库的默认状态，缺省 enable；此后以数据库为准
+	Timeout  int            // 执行超时时间（秒），0 表示继承全局默认；仅首次插入生效，此后以后台配置为准
 	Handler  Handler        // 处理器实现
 }
 
@@ -100,6 +104,9 @@ func RegisterJob(j Job) {
 	}
 	if j.Status != "enable" && j.Status != "disable" {
 		panic(fmt.Sprintf("task: 代码任务 %q Status 仅支持 enable/disable", j.Name))
+	}
+	if j.Timeout < 0 {
+		panic(fmt.Sprintf("task: 代码任务 %q Timeout 不能为负数", j.Name))
 	}
 
 	codeJobsMu.Lock()
@@ -146,6 +153,7 @@ func syncCodeJobs(ctx context.Context) error {
 			Handler:  j.Name,
 			CronExpr: j.CronExpr,
 			Status:   j.Status,
+			Timeout:  j.Timeout,
 			Source:   "code",
 		}
 		if j.Params != nil {
@@ -206,10 +214,18 @@ type entryInfo struct {
 
 // Scheduler 定时任务调度器
 type Scheduler struct {
-	cron    *cron.Cron
-	mu      sync.Mutex
-	entries map[uint]entryInfo // 任务ID → 调度条目
-	started bool
+	cron     *cron.Cron
+	mu       sync.Mutex
+	entries  map[uint]entryInfo // 任务ID → 调度条目
+	started  bool
+	stopping bool
+
+	stopCh     chan struct{}
+	stopOnce   sync.Once
+	stopDone   chan struct{}
+	execCtx    context.Context
+	execCancel context.CancelFunc
+	execWg     sync.WaitGroup
 }
 
 var (
@@ -221,9 +237,14 @@ var (
 func Manager() *Scheduler {
 	once.Do(func() {
 		// WithChain 的 Recover 兜底任务 panic，避免单任务 panic 拖垮整个调度循环
+		execCtx, execCancel := context.WithCancel(context.Background())
 		instance = &Scheduler{
-			cron:    cron.New(cron.WithParser(parser), cron.WithChain(cron.Recover(cron.DefaultLogger))),
-			entries: make(map[uint]entryInfo),
+			cron:       cron.New(cron.WithParser(parser), cron.WithChain(cron.Recover(cron.DefaultLogger))),
+			entries:    make(map[uint]entryInfo),
+			stopCh:     make(chan struct{}),
+			stopDone:   make(chan struct{}),
+			execCtx:    execCtx,
+			execCancel: execCancel,
 		}
 	})
 	return instance
@@ -243,15 +264,26 @@ func (s *Scheduler) Start() error {
 		s.mu.Unlock()
 		return nil
 	}
+	if s.stopping {
+		s.mu.Unlock()
+		return fmt.Errorf("定时任务调度器已停止，无法重启")
+	}
 	s.started = true
 	s.mu.Unlock()
 
+	resetStarted := func() {
+		s.mu.Lock()
+		s.started = false
+		s.mu.Unlock()
+	}
 	if err := syncCodeJobs(context.Background()); err != nil {
+		resetStarted()
 		return fmt.Errorf("同步代码定义任务: %w", err)
 	}
 
 	tasks, err := repoCrontab.NewCrontabRepository().ListEnabled(context.Background())
 	if err != nil {
+		resetStarted()
 		return fmt.Errorf("加载定时任务: %w", err)
 	}
 	for i := range tasks {
@@ -266,6 +298,55 @@ func (s *Scheduler) Start() error {
 	return nil
 }
 
+// Stop 停止调度器：停止新增调度与重同步，并最多等待 timeout 让执行中的任务完成；
+// 超时后取消任务执行上下文，提醒任务尽快退出（无法强制杀死 goroutine）
+func (s *Scheduler) Stop(timeout time.Duration) {
+	s.stopOnce.Do(func() {
+		go func() {
+			s.stop(timeout)
+			close(s.stopDone)
+		}()
+	})
+	<-s.stopDone
+}
+
+func (s *Scheduler) stop(timeout time.Duration) {
+	if timeout <= 0 {
+		timeout = 10 * time.Second
+	}
+
+	s.mu.Lock()
+	s.started = false
+	s.stopping = true
+	close(s.stopCh)
+	s.mu.Unlock()
+
+	// cron.Stop 只停止后续调度；执行统一由 execWg 跟踪（包含 RunNow 手动执行）
+	s.cron.Stop()
+
+	done := make(chan struct{})
+	go func() {
+		s.execWg.Wait()
+		close(done)
+	}()
+
+	timer := time.NewTimer(timeout)
+	select {
+	case <-done:
+		// 所有任务已自然完成
+	case <-timer.C:
+		log.Printf("[task] 等待任务执行完成超过 %s，取消执行上下文", timeout)
+		s.execCancel()
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+			log.Printf("[task] 仍有任务未响应取消，停止流程继续返回")
+		}
+	}
+	timer.Stop()
+	s.execCancel()
+}
+
 // resyncInterval 重同步周期：跨实例的任务变更（其它实例上的增删改）最长在该周期内收敛
 const resyncInterval = time.Minute
 
@@ -275,9 +356,14 @@ const resyncInterval = time.Minute
 func (s *Scheduler) resyncLoop(interval time.Duration) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
-	for range ticker.C {
-		if err := s.resync(); err != nil {
-			log.Printf("[task] 重同步任务失败: %v", err)
+	for {
+		select {
+		case <-ticker.C:
+			if err := s.resync(); err != nil {
+				log.Printf("[task] 重同步任务失败: %v", err)
+			}
+		case <-s.stopCh:
+			return
 		}
 	}
 }
@@ -295,19 +381,14 @@ func (s *Scheduler) resync() error {
 	}
 
 	s.mu.Lock()
-	// 移除已删除或已禁用的任务
+	defer s.mu.Unlock()
+	// 移除已删除、已禁用或表达式已变更的任务
 	for id, entry := range s.entries {
-		if expr, ok := active[id]; !ok {
-			s.cron.Remove(entry.entryID)
-			delete(s.entries, id)
-		} else if expr != entry.cronExpr {
-			// 表达式变更的条目先移除，下方重新注册
-			s.cron.Remove(entry.entryID)
-			delete(s.entries, id)
+		if expr, ok := active[id]; !ok || expr != entry.cronExpr {
+			s.removeEntryLocked(id)
 		}
 	}
 	// 注册缺失的条目（新任务或表达式已变更的任务）
-	pending := make(map[uint]cron.EntryID)
 	for id, expr := range active {
 		if _, ok := s.entries[id]; ok {
 			continue
@@ -317,18 +398,27 @@ func (s *Scheduler) resync() error {
 			log.Printf("[task] 重同步注册任务(%d)失败: %v", id, err)
 			continue
 		}
-		pending[id] = entryID
+		s.entries[id] = entryInfo{entryID: entryID, cronExpr: expr}
 	}
-	for id, entryID := range pending {
-		s.entries[id] = entryInfo{entryID: entryID, cronExpr: active[id]}
-	}
-	s.mu.Unlock()
 	return nil
 }
 
 // SyncTask 热更新单个任务的调度条目：存在则先移除，启用状态再重新注册（后台增删改后调用）
 func (s *Scheduler) SyncTask(t *model.Crontab) error {
-	s.RemoveEntry(t.ID)
+	if t == nil {
+		return fmt.Errorf("任务不能为空")
+	}
+	// 先校验再移除旧条目，避免非法表达式把原本可用的调度条目破坏掉
+	if t.Status == "enable" {
+		if err := ValidateExpr(t.CronExpr); err != nil {
+			return fmt.Errorf("cron 表达式错误: %w", err)
+		}
+	}
+
+	// remove + add + entries 更新必须在同一把锁内完成，避免并发更新产生无法追踪的幽灵 entry
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.removeEntryLocked(t.ID)
 	if t.Status != "enable" {
 		return nil
 	}
@@ -337,19 +427,21 @@ func (s *Scheduler) SyncTask(t *model.Crontab) error {
 	if err != nil {
 		return fmt.Errorf("cron 表达式错误: %w", err)
 	}
-
-	s.mu.Lock()
 	s.entries[t.ID] = entryInfo{entryID: entryID, cronExpr: t.CronExpr}
-	s.mu.Unlock()
 	return nil
 }
 
 // RemoveEntry 移除单个任务的调度条目（任务删除或禁用时调用）
 func (s *Scheduler) RemoveEntry(id uint) {
 	s.mu.Lock()
+	s.removeEntryLocked(id)
+	s.mu.Unlock()
+}
+
+// removeEntryLocked 移除单个任务的调度条目（调用方必须持有 s.mu）
+func (s *Scheduler) removeEntryLocked(id uint) {
 	entry, ok := s.entries[id]
 	delete(s.entries, id)
-	s.mu.Unlock()
 	if ok {
 		s.cron.Remove(entry.entryID)
 	}
@@ -360,10 +452,26 @@ func (s *Scheduler) RunNow(id uint) {
 	go s.execute(id, true)
 }
 
+// beginExecution 登记一次执行；停止流程开始后拒绝新执行，保证 execWg 可收敛
+func (s *Scheduler) beginExecution() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.stopping {
+		return false
+	}
+	s.execWg.Add(1)
+	return true
+}
+
 // execute 执行单个任务：回读最新配置 → 多实例互斥锁 → 调用处理器 → 执行日志落库 + 更新上次执行时间
 // force 为 true 时跳过启用状态检查（立即执行场景）
 func (s *Scheduler) execute(id uint, force bool) {
-	ctx := context.Background()
+	if !s.beginExecution() {
+		return
+	}
+	defer s.execWg.Done()
+
+	ctx := s.execCtx
 	repo := repoCrontab.NewCrontabRepository()
 	logRepo := repoCrontab.NewCrontabLogRepository()
 
@@ -382,10 +490,19 @@ func (s *Scheduler) execute(id uint, force bool) {
 		return
 	}
 
+	execCtx := ctx
+	cancel := context.CancelFunc(func() {})
+	if timeout := s.effectiveTimeout(t); timeout > 0 {
+		execCtx, cancel = context.WithTimeout(ctx, timeout)
+	}
+	defer cancel()
+
 	// 多实例互斥：拿不到锁说明其它实例（或本实例上一次未结束的执行）正在运行，直接跳过
-	unlock, locked, err := tryAdvisoryLock(ctx, id)
+	unlock, locked, err := tryAdvisoryLock(execCtx, id)
 	if err != nil {
-		log.Printf("[task] 任务 %s(%d) 获取执行锁失败: %v", t.Name, id, err)
+		if execCtx.Err() == nil {
+			log.Printf("[task] 任务 %s(%d) 获取执行锁失败: %v", t.Name, id, err)
+		}
 		return
 	}
 	if !locked {
@@ -397,7 +514,7 @@ func (s *Scheduler) execute(id uint, force bool) {
 	var params map[string]any
 	if t.Params != nil && *t.Params != "" {
 		if err := json.Unmarshal([]byte(*t.Params), &params); err != nil {
-			s.writeLog(ctx, logRepo, repo, t, time.Now(), 0, "fail", "任务参数 JSON 解析失败: "+err.Error())
+			s.writeLog(execCtx, logRepo, repo, t, time.Now(), 0, "fail", "任务参数 JSON 解析失败: "+err.Error())
 			return
 		}
 	}
@@ -411,25 +528,43 @@ func (s *Scheduler) execute(id uint, force bool) {
 		defer func() {
 			if r := recover(); r != nil {
 				status = "fail"
-				message = fmt.Sprintf("panic: %v", r)
+				message = fmt.Sprintf("panic: %v\n%s", r, debug.Stack())
 			}
 		}()
-		if err := meta.Handler(ctx, params); err != nil {
+		if err := meta.Handler(execCtx, params); err != nil {
 			status = "fail"
 			message = err.Error()
 		}
 	}()
 
 	duration := time.Since(startedAt).Milliseconds()
-	s.writeLog(ctx, logRepo, repo, t, startedAt, duration, status, message)
+	s.writeLog(execCtx, logRepo, repo, t, startedAt, duration, status, message)
+}
+
+// effectiveTimeout 计算任务生效超时时间；任务 timeout<=0 时继承全局 cron.timeout，二者均<=0 则不限制
+func (s *Scheduler) effectiveTimeout(t *model.Crontab) time.Duration {
+	seconds := t.Timeout
+	if seconds <= 0 {
+		seconds = config.Get().Cron.Timeout
+	}
+	if seconds <= 0 {
+		return 0
+	}
+	return time.Duration(seconds) * time.Second
 }
 
 // writeLog 写入执行日志并更新任务上次执行时间
 func (s *Scheduler) writeLog(ctx context.Context, logRepo *repoCrontab.CrontabLogRepository, repo *repoCrontab.CrontabRepository, t *model.Crontab, startedAt time.Time, duration int64, status string, message string) {
+	message = truncateLogMessage(message, 8192)
 	var msg *string
 	if message != "" {
 		msg = &message
 	}
+
+	// 执行上下文可能已因超时/停机被取消；日志落库使用不受执行取消影响的短超时上下文
+	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+
 	now := time.Now()
 	record := &model.CrontabLog{
 		CrontabID:   t.ID,
@@ -440,12 +575,24 @@ func (s *Scheduler) writeLog(ctx context.Context, logRepo *repoCrontab.CrontabLo
 		StartedAt:   &startedAt,
 		CreatedAt:   &now,
 	}
-	if err := logRepo.Save(ctx, record); err != nil {
+	if err := logRepo.Save(writeCtx, record); err != nil {
 		log.Printf("[task] 任务 %s(%d) 执行日志入库失败: %v", t.Name, t.ID, err)
 	}
-	if err := repo.UpdateLastRunAt(ctx, t.ID, startedAt); err != nil {
+	if err := repo.UpdateLastRunAt(writeCtx, t.ID, startedAt); err != nil {
 		log.Printf("[task] 任务 %s(%d) 更新上次执行时间失败: %v", t.Name, t.ID, err)
 	}
+}
+
+// truncateLogMessage 截断过长日志消息，并避免截断在 UTF-8 字符中间
+func truncateLogMessage(message string, limit int) string {
+	if len(message) <= limit {
+		return message
+	}
+	end := limit
+	for end > 0 && !utf8.RuneStart(message[end]) {
+		end--
+	}
+	return message[:end] + "..."
 }
 
 // tryAdvisoryLock 尝试获取任务级 PostgreSQL advisory lock（会话锁）
@@ -458,22 +605,33 @@ func tryAdvisoryLock(ctx context.Context, crontabID uint) (unlock func(), locked
 		return noop, false, fmt.Errorf("获取 sql.DB: %w", err)
 	}
 
+	// 避免数据库故障时在取连接或加锁查询上无限阻塞
+	lockCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+
 	// advisory lock 是会话级锁，必须持专用连接执行加锁/解锁，否则连接归还池后锁即释放
-	conn, err := sqlDB.Conn(ctx)
+	conn, err := sqlDB.Conn(lockCtx)
 	if err != nil {
 		return noop, false, fmt.Errorf("获取专用连接: %w", err)
 	}
 
-	if err := conn.QueryRowContext(ctx, "SELECT pg_try_advisory_lock($1, $2)", advisoryLockNamespace, int64(crontabID)).Scan(&locked); err != nil {
+	if err := conn.QueryRowContext(lockCtx, "SELECT pg_try_advisory_lock($1, $2)", advisoryLockNamespace, int64(crontabID)).Scan(&locked); err != nil {
 		_ = conn.Close()
 		return noop, false, fmt.Errorf("尝试加锁: %w", err)
 	}
+	if !locked {
+		// 未拿到锁也必须归还专用连接，否则任务重叠/多实例竞争会持续泄漏连接池连接
+		_ = conn.Close()
+		return noop, false, nil
+	}
 
 	unlock = func() {
-		if _, err := conn.ExecContext(context.Background(), "SELECT pg_advisory_unlock($1, $2)", advisoryLockNamespace, int64(crontabID)); err != nil {
+		unlockCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		if _, err := conn.ExecContext(unlockCtx, "SELECT pg_advisory_unlock($1, $2)", advisoryLockNamespace, int64(crontabID)); err != nil {
 			log.Printf("[task] 释放任务 %d 执行锁失败: %v", crontabID, err)
 		}
 		_ = conn.Close()
 	}
-	return unlock, locked, nil
+	return unlock, true, nil
 }

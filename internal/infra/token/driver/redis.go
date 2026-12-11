@@ -5,12 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net"
-	"strconv"
 	"time"
 
 	"github.com/redis/go-redis/v9"
 
+	"github.com/ai-go-hub/ai-go-admin/internal/infra/redisx"
 	"github.com/ai-go-hub/ai-go-admin/internal/model"
 )
 
@@ -31,12 +30,14 @@ type Redis struct {
 }
 
 // NewRedis 创建 Redis 令牌驱动（go-redis 懒连接，构造时不建立连接）
-func NewRedis(host string, port int, password string, db int, poolSize int) *Redis {
+func NewRedis(host string, port int, username string, password string, db int, poolSize int, tlsEnabled bool) *Redis {
 	client := redis.NewClient(&redis.Options{
-		Addr:     net.JoinHostPort(host, strconv.Itoa(port)),
-		Password: password,
-		DB:       db,
-		PoolSize: poolSize,
+		Addr:      redisx.Addr(host, port),
+		Username:  username,
+		Password:  password,
+		DB:        db,
+		PoolSize:  poolSize,
+		TLSConfig: redisx.TLSConfig(host, tlsEnabled),
 	})
 	return &Redis{client: client}
 }

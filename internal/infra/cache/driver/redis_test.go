@@ -3,33 +3,34 @@ package driver
 import (
 	"context"
 	"net"
-	"os"
 	"strconv"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/alicebob/miniredis/v2"
 )
 
-// newTestRedis 创建测试用 Redis 驱动，地址取环境变量 TEST_REDIS_ADDR（默认 127.0.0.1:16379），
-// 不可连接时跳过测试（该测试依赖真实 Redis 服务，属集成测试）
-func newTestRedis(t *testing.T) *Redis {
+// newTestRedis 使用 miniredis 创建隔离的测试实例，避免依赖外部环境中的真实 Redis 服务
+func newTestRedis(t *testing.T) (*Redis, *miniredis.Miniredis) {
 	t.Helper()
-	addr := os.Getenv("TEST_REDIS_ADDR")
-	if addr == "" {
-		addr = "127.0.0.1:16379"
+	mr := miniredis.RunT(t)
+	host, portStr, err := net.SplitHostPort(mr.Addr())
+	if err != nil {
+		t.Fatalf("解析 miniredis 地址: %v", err)
 	}
-	host, portStr, _ := net.SplitHostPort(addr)
-	port, _ := strconv.Atoi(portStr)
-	r := NewRedis(host, port, "", 0, 10)
-	if err := r.client.Ping(context.Background()).Err(); err != nil {
-		t.Skipf("Redis 不可用（%s）: %v", addr, err)
+	port, err := strconv.Atoi(portStr)
+	if err != nil {
+		t.Fatalf("解析 miniredis 端口: %v", err)
 	}
-	return r
+	r := NewRedis(host, port, "", "", 0, 10, false)
+	t.Cleanup(func() { _ = r.Close() })
+	return r, mr
 }
 
 // TestRedisSetGet 校验基本的写入与读取
 func TestRedisSetGet(t *testing.T) {
-	r := newTestRedis(t)
+	r, _ := newTestRedis(t)
 	ctx := context.Background()
 
 	if err := r.Set(ctx, "test:k1", []byte("v1"), time.Minute); err != nil {
@@ -48,7 +49,7 @@ func TestRedisSetGet(t *testing.T) {
 
 // TestRedisGetMissing 校验读取不存在的键返回 ok=false 且无错误
 func TestRedisGetMissing(t *testing.T) {
-	r := newTestRedis(t)
+	r, _ := newTestRedis(t)
 
 	val, ok, err := r.Get(context.Background(), "test:not-exists")
 	if err != nil || ok || val != nil {
@@ -58,14 +59,14 @@ func TestRedisGetMissing(t *testing.T) {
 
 // TestRedisTTLExpire 校验带 TTL 的键到期后不可读
 func TestRedisTTLExpire(t *testing.T) {
-	r := newTestRedis(t)
+	r, mr := newTestRedis(t)
 	ctx := context.Background()
 
 	_ = r.Set(ctx, "test:ttl", []byte("v"), time.Second)
 	if _, ok, _ := r.Get(ctx, "test:ttl"); !ok {
 		t.Fatal("TTL 内读取应命中")
 	}
-	time.Sleep(1100 * time.Millisecond)
+	mr.FastForward(2 * time.Second)
 	if _, ok, _ := r.Get(ctx, "test:ttl"); ok {
 		t.Fatal("TTL 过期后读取应未命中")
 	}
@@ -73,7 +74,7 @@ func TestRedisTTLExpire(t *testing.T) {
 
 // TestRedisNoExpiry 校验 ttl<=0 的键写入为持久键（无过期时间）
 func TestRedisNoExpiry(t *testing.T) {
-	r := newTestRedis(t)
+	r, _ := newTestRedis(t)
 	ctx := context.Background()
 
 	for _, ttl := range []time.Duration{0, -time.Second} {
@@ -91,7 +92,7 @@ func TestRedisNoExpiry(t *testing.T) {
 
 // TestRedisGetDelete 校验一次性消费语义：首读命中且键被删除
 func TestRedisGetDelete(t *testing.T) {
-	r := newTestRedis(t)
+	r, _ := newTestRedis(t)
 	ctx := context.Background()
 
 	_ = r.Set(ctx, "test:once", []byte("v"), time.Minute)
@@ -106,7 +107,7 @@ func TestRedisGetDelete(t *testing.T) {
 
 // TestRedisConcurrentConsume 校验并发消费同一键时只有一路命中（GETDEL 原子性）
 func TestRedisConcurrentConsume(t *testing.T) {
-	r := newTestRedis(t)
+	r, _ := newTestRedis(t)
 	ctx := context.Background()
 
 	_ = r.Set(ctx, "test:race", []byte("v"), time.Minute)

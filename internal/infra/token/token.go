@@ -100,7 +100,7 @@ func NewDriver(name string) Driver {
 	switch name {
 	case "redis":
 		cfg := config.Get().Token.Redis
-		return driver.NewRedis(cfg.Host, cfg.Port, cfg.Password, cfg.DB, cfg.PoolSize)
+		return driver.NewRedis(cfg.Host, cfg.Port, cfg.Username, cfg.Password, cfg.DB, cfg.PoolSize, cfg.TLSEnabled)
 	default:
 		return driver.NewDatabase()
 	}

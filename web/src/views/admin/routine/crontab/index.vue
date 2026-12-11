@@ -20,6 +20,7 @@ import { getDefaultOptButtons } from '@/components/table/index'
 import Table from '@/components/table/index.vue'
 import { useTableManager } from '@/hooks/useTableManager'
 import { auth } from '@/utils/common'
+import { TableColumnCtx } from 'element-plus'
 import { useI18n } from 'vue-i18n'
 import DialogForm from './dialogForm.vue'
 import LogDrawer from './logDrawer.vue'
@@ -30,9 +31,9 @@ const { t } = useI18n()
 const logDrawerRef = useTemplateRef('logDrawerRef')
 
 const optButtons = getDefaultOptButtons(['edit', 'delete'])
-// 代码定义的任务不在后台编辑/删除（定义字段每次启动被代码覆盖，删除会在下次启动复活），由 service 层兜底拒绝
+// 代码定义的任务不允许删除（删除会在下次启动复活）；编辑弹窗中仅开放状态与超时时间
 for (const btn of optButtons) {
-    if (btn.name === 'edit' || btn.name === 'delete') {
+    if (btn.name === 'delete') {
         btn.display = (row: TableRow) => row.source !== 'code'
     }
 }
@@ -75,6 +76,16 @@ const tableManager = useTableManager({
             { label: t('routine.crontab.title'), prop: 'title', align: 'center', operator: 'ILIKE', quickSearch: true, width: 140 },
             { label: t('routine.crontab.handler'), prop: 'handler', align: 'center', operator: 'ILIKE', width: 150 },
             { label: t('routine.crontab.cronExpr'), prop: 'cron_expr', align: 'center', operator: 'ILIKE', width: 140 },
+            {
+                label: t('routine.crontab.timeout'),
+                prop: 'timeout',
+                align: 'center',
+                operator: 'BETWEEN',
+                width: 105,
+                formatter: (_row: TableRow, _col: TableColumnCtx<TableRow>, val: number) => {
+                    return val > 0 ? `${val}s` : t('routine.crontab.inheritGlobal')
+                },
+            },
             {
                 label: t('routine.crontab.source'),
                 prop: 'source',

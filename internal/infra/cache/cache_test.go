@@ -11,7 +11,7 @@ import (
 
 // TestServiceKeyPrefix 校验 Service 读写时自动拼接 key 前缀
 func TestServiceKeyPrefix(t *testing.T) {
-	mem := driver.NewMemory(time.Minute)
+	mem := driver.NewMemory(time.Minute, 0)
 	svc := NewService(mem, "test:")
 	ctx := context.Background()
 

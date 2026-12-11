@@ -27,9 +27,37 @@ func (r *CrontabLogRepository) Save(ctx context.Context, record *model.CrontabLo
 	return gorm.G[model.CrontabLog](r.DB()).Create(ctx, record)
 }
 
-// DeleteBefore 删除指定时间之前的执行日志，返回删除行数
+// DeleteBefore 分批删除指定时间之前的执行日志，返回删除行数；避免日志量大时单事务删除造成长事务压力
 func (r *CrontabLogRepository) DeleteBefore(ctx context.Context, before time.Time) (int, error) {
-	return gorm.G[model.CrontabLog](r.DB()).Where("created_at < ?", before).Delete(ctx)
+	const batchSize = 1000
+	total := 0
+	for {
+		rows, err := gorm.G[model.CrontabLog](r.DB()).
+			Select("id").
+			Where("created_at < ?", before).
+			Order("id").
+			Limit(batchSize).
+			Find(ctx)
+		if err != nil {
+			return total, err
+		}
+		if len(rows) == 0 {
+			return total, nil
+		}
+
+		ids := make([]uint, 0, len(rows))
+		for _, row := range rows {
+			ids = append(ids, row.ID)
+		}
+		affected, err := gorm.G[model.CrontabLog](r.DB()).Where("id IN ?", ids).Delete(ctx)
+		if err != nil {
+			return total, err
+		}
+		total += affected
+		if len(rows) < batchSize || affected == 0 {
+			return total, nil
+		}
+	}
 }
 
 // DeleteByCrontabID 删除指定任务的全部执行日志（任务删除时联动清理）

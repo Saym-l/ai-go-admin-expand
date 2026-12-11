@@ -32,6 +32,32 @@ func TestRegisterPanicsOnEmptyKind(t *testing.T) {
 	Register("", func(ctx context.Context, p struct{}) error { return nil })
 }
 
+func TestRegisterPanicsOnNilHandler(t *testing.T) {
+	defer func() {
+		if r := recover(); r == nil {
+			t.Fatal("nil 处理器未 panic")
+		}
+	}()
+	var handler Handler[struct{}]
+	Register("test:nil-handler", handler)
+}
+
+func TestInvalidPayloadSkipsRetry(t *testing.T) {
+	kind := "test:invalid-payload"
+	Register(kind, func(ctx context.Context, p echoPayload) error { return nil })
+
+	registryMu.RLock()
+	e := registry[kind]
+	registryMu.RUnlock()
+	err := e.handle(context.Background(), asynq.NewTask(kind, []byte("{bad-json")))
+	if err == nil {
+		t.Fatal("非法载荷应返回错误")
+	}
+	if !errors.Is(err, asynq.SkipRetry) {
+		t.Fatalf("非法载荷错误应包装 asynq.SkipRetry: %v", err)
+	}
+}
+
 type echoPayload struct {
 	Msg string `json:"msg"`
 	N   int    `json:"n"`

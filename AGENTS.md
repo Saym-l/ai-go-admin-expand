@@ -67,18 +67,18 @@
 
 ### 缓存
 
-`internal/infra/cache/` 提供字节级 `Driver` 接口 + `Manager()` 单例（按 `cache.driver` 配置选驱动），驱动实现位于 `driver/`（`memory` 自研内存驱动定期清理过期键、`redis` 基于 go-redis/v9）。**Go 方法不能带类型参数**，因此泛型包装是包级函数：`cache.Get[T](ctx, key)` / `cache.Set[T](ctx, key, val, ttl)` / `cache.Delete` / `cache.GetDelete[T]`（原子消费，用于验证码一次性语义），内部 JSON 序列化并自动加 `cache.prefix` 前缀。新增配置项在 `config/cache.yaml` 与 `Config.Cache` 同步。
+`internal/infra/cache/` 提供字节级 `Driver` 接口 + `Manager()` 单例（按 `cache.driver` 配置选驱动），驱动实现位于 `driver/`（`memory` 自研内存驱动定期清理过期键并支持 `cache.memory.max_entries` LRU 容量上限（0 不限）、`redis` 基于 go-redis/v9；二者均可经 `cache.Close()` 释放资源）。**Go 方法不能带类型参数**，因此泛型包装是包级函数：`cache.Get[T](ctx, key)` / `cache.Set[T](ctx, key, val, ttl)` / `cache.Delete` / `cache.GetDelete[T]`（原子消费，用于验证码一次性语义），内部 JSON 序列化并自动加 `cache.prefix` 前缀。新增配置项在 `config/cache.yaml` 与 `Config.Cache` 同步。
 
 ### 定时任务
 
 `internal/task/` 基于 robfig/cron/v3 封装调度器（`Manager()` 单例），`serve` 启动时随生命周期启动。要点：
 
 - 任务两种定义方式：**代码定义**（`task.RegisterJob`，`internal/task/jobs/`）与**后台手动创建**（`crontabs` 表，`source` 列区分 `code`/`manual`）
-- **代码管定义，后台管开关**：启动时代码任务 upsert 入库，title/handler/cron_expr/params/remark 以代码为准覆盖，`status` 仅首次插入取代码默认、此后后台开关持久有效；代码中移除定义后残留行自动禁用（保留行与日志）
-- 防护：后台不可创建/改名为 code 同名任务、不可删除 code 任务；code 任务 update 时定义字段静默剔除（前端开关整行提交语义等价于仅更新 status）
+- **代码管定义，后台管开关**：启动时代码任务 upsert 入库，title/handler/cron_expr/params/remark 以代码为准覆盖，`status` 仅首次插入取代码默认、此后后台开关持久有效；代码中移除定义后残留行自动禁用（保留行与日志）；`timeout` 作为运行参数也仅首次插入取代码默认，之后允许后台按任务覆盖；未配置/为 0 时继承 `cron.timeout` 全局秒级超时
+- 防护：后台不可创建/改名为 code 同名任务、不可删除 code 任务；code 任务 update 时定义字段静默剔除（前端开关整行提交语义等价于仅更新 status/timeout）
 - 热更新：后台增删改任务后即时增删调度 entry，无需重启；另有每分钟 resync 兜底跨实例变更收敛
-- 多实例防重：执行前 `pg_try_advisory_lock`（key=任务 ID），不依赖 Redis
-- 执行记录落 `crontab_logs` 表，迁移集合为 `cron`（`cmd/migrate/migration/cron/`）
+- 多实例防重：执行前 `pg_try_advisory_lock`（key=任务 ID），不依赖 Redis；竞争失败会立即归还专用连接，避免连接池泄漏
+- 执行记录落 `crontab_logs` 表，迁移集合为 `cron`（`cmd/migrate/migration/cron/`）；清理任务按批删除避免长事务
 - 后台页面 `web/src/views/admin/routine/crontab/`（列表 + 表单弹窗 + 日志抽屉），菜单挂在「开发管理」（dev, id=44）目录下；注意菜单归属（pid）与权限节点/路由路径（仍为 `routine/crontab`）是解耦的两个维度
 
 ### Docker 部署
@@ -249,8 +249,8 @@ import RemoteSelect from '@/components/agInput/components/remoteSelect.vue'
 
 - 封装在 `internal/infra/queue/`：泛型注册 `queue.Register[T](kind, handler)` 返回类型化入队句柄 `Job[T]`，业务方经 `Job[T].Enqueue(ctx, payload, opts...)` 入队（payload JSON 序列化）；重复注册/空 kind 直接 panic
 - 任务实现在 `internal/infra/queue/jobs/`（如 `mail.go` 的 `MailSend`），由 serve/worker **空白导入**触发注册；新增任务只需在此加文件
-- worker 双形态：serve 内嵌（`queue.worker.enabled` 控制，默认开）与独立 `./aigo worker` 命令（signal 优雅退出）；多实例天然竞争消费无需分布式锁
-- Redis 连接：顶层 `redis` 段为共用配置，`cache.redis`/`queue.redis`/`token.redis` 的零值字段逐字段继承顶层（无法覆盖回零值本身），非零字段显式覆盖；键树中的零值占位字段不可删（viper 环境变量覆盖依赖键存在）
+- worker 双形态：serve 内嵌（`queue.worker.enabled` 控制，默认开）与独立 `./aigo worker` 命令；统一使用 `asynq.Server.Start`，进程信号只由应用层处理并优雅关闭，worker 启动时 Redis Ping fail-fast；多实例天然竞争消费无需分布式锁
+- Redis 连接：顶层 `redis` 段为共用配置，`cache.redis`/`queue.redis`/`token.redis` 的零值字段逐字段继承顶层（无法覆盖回零值本身），非零字段显式覆盖；支持 `username`（ACL）与 `tls_enabled`（系统 CA 校验）；键树中的零值占位字段不可删（viper 环境变量覆盖依赖键存在）
 - asynq 选项直接透出（`asynq.MaxRetry/ProcessIn/Queue/Unique` 等），默认 `MaxRetry` 取 `queue.retry` 配置、用户传入可覆盖；参数类错误用 `fmt.Errorf("...: %w", asynq.SkipRetry)` 跳过重试直入 archive
 - **职责划分**：cron（task 包）管调度时机、queue 管异步执行，asynq 自带 Scheduler 不启用避免双语义
 - 监控：asynqmon 内嵌挂载 `/admin/queue/mon/`（`internal/router/admin/queue/mon.go`），SPA 无法携带 Authorization 头，鉴权经 cookie 中转——未登录返回引导页，其脚本从同源 localStorage 读令牌写 cookie 后重载；仅登录级鉴权（子路径动态无法映射固定权限节点），入口可见性由菜单权限控制

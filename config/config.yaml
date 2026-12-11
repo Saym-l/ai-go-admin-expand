@@ -22,9 +22,11 @@ token:
   redis:
     host: ""
     port: 0
+    username: ""
     password: ""
     db: 0
     pool_size: 0
+    tls_enabled: false
   expire:
     admin: 72           # 管理员 token 有效期，单位: 小时（3 天）
     admin_remember: 720 # 管理员 token 有效期（记住登录），单位: 小时（30 天）

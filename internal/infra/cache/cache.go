@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/ai-go-hub/ai-go-admin/internal/infra/cache/driver"
@@ -25,8 +26,10 @@ type Driver interface {
 
 // Service 缓存服务，在驱动之上提供统一的 key 前缀
 type Service struct {
-	driver Driver
-	prefix string
+	driver    Driver
+	prefix    string
+	closeOnce sync.Once
+	closeErr  error
 }
 
 // NewService 创建缓存服务
@@ -52,6 +55,16 @@ func (s *Service) Delete(ctx context.Context, key string) error {
 // GetDelete 原子地获取并删除键（一次性消费语义）
 func (s *Service) GetDelete(ctx context.Context, key string) ([]byte, bool, error) {
 	return s.driver.GetDelete(ctx, s.prefix+key)
+}
+
+// Close 关闭底层驱动资源；不支持 Close 的驱动视为空操作
+func (s *Service) Close() error {
+	s.closeOnce.Do(func() {
+		if closer, ok := s.driver.(interface{ Close() error }); ok {
+			s.closeErr = closer.Close()
+		}
+	})
+	return s.closeErr
 }
 
 // ==================== 泛型包装（JSON 序列化） ====================
@@ -97,25 +110,38 @@ func Delete(ctx context.Context, key string) error {
 // ==================== 全局单例 ====================
 
 var (
-	instance *Service
-	once     sync.Once
+	instance    *Service
+	once        sync.Once
+	initialized atomic.Bool
 )
 
 // Manager 返回全局缓存实例，首次调用时根据配置自动初始化
 func Manager() *Service {
 	once.Do(func() {
+		if !config.Initialized() {
+			panic("cache: 配置尚未初始化")
+		}
 		cfg := config.Get().Cache
 		instance = NewService(NewDriver(cfg), cfg.Prefix)
+		initialized.Store(true)
 	})
 	return instance
+}
+
+// Close 关闭全局缓存实例；未初始化过则为空操作
+func Close() error {
+	if !initialized.Load() {
+		return nil
+	}
+	return instance.Close()
 }
 
 // NewDriver 根据配置创建缓存驱动
 func NewDriver(cfg config.CacheConfig) Driver {
 	switch cfg.Driver {
 	case "redis":
-		return driver.NewRedis(cfg.Redis.Host, cfg.Redis.Port, cfg.Redis.Password, cfg.Redis.DB, cfg.Redis.PoolSize)
+		return driver.NewRedis(cfg.Redis.Host, cfg.Redis.Port, cfg.Redis.Username, cfg.Redis.Password, cfg.Redis.DB, cfg.Redis.PoolSize, cfg.Redis.TLSEnabled)
 	default:
-		return driver.NewMemory(time.Duration(cfg.Memory.CleanupInterval) * time.Second)
+		return driver.NewMemory(time.Duration(cfg.Memory.CleanupInterval)*time.Second, cfg.Memory.MaxEntries)
 	}
 }

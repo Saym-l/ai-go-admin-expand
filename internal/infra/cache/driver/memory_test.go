@@ -9,7 +9,7 @@ import (
 
 // TestMemorySetGet 校验基本的写入与读取
 func TestMemorySetGet(t *testing.T) {
-	m := NewMemory(time.Minute)
+	m := NewMemory(time.Minute, 0)
 	ctx := context.Background()
 
 	if err := m.Set(ctx, "k1", []byte("v1"), 0); err != nil {
@@ -26,7 +26,7 @@ func TestMemorySetGet(t *testing.T) {
 
 // TestMemoryGetMissing 校验读取不存在的键返回 ok=false 且无错误
 func TestMemoryGetMissing(t *testing.T) {
-	m := NewMemory(time.Minute)
+	m := NewMemory(time.Minute, 0)
 
 	val, ok, err := m.Get(context.Background(), "not-exists")
 	if err != nil || ok || val != nil {
@@ -36,7 +36,7 @@ func TestMemoryGetMissing(t *testing.T) {
 
 // TestMemoryTTLExpire 校验带 TTL 的键到期后不可读
 func TestMemoryTTLExpire(t *testing.T) {
-	m := NewMemory(time.Minute)
+	m := NewMemory(time.Minute, 0)
 	ctx := context.Background()
 
 	_ = m.Set(ctx, "ttl-key", []byte("v"), 30*time.Millisecond)
@@ -51,7 +51,7 @@ func TestMemoryTTLExpire(t *testing.T) {
 
 // TestMemoryNoExpiry 校验 ttl<=0 的键永不过期
 func TestMemoryNoExpiry(t *testing.T) {
-	m := NewMemory(time.Minute)
+	m := NewMemory(time.Minute, 0)
 	ctx := context.Background()
 
 	_ = m.Set(ctx, "forever", []byte("v"), 0)
@@ -66,7 +66,7 @@ func TestMemoryNoExpiry(t *testing.T) {
 
 // TestMemoryOverwrite 校验重复写入覆盖旧值与旧 TTL
 func TestMemoryOverwrite(t *testing.T) {
-	m := NewMemory(time.Minute)
+	m := NewMemory(time.Minute, 0)
 	ctx := context.Background()
 
 	_ = m.Set(ctx, "k", []byte("old"), 20*time.Millisecond)
@@ -83,7 +83,7 @@ func TestMemoryOverwrite(t *testing.T) {
 
 // TestMemoryDelete 校验删除后不可读，删除不存在键不报错
 func TestMemoryDelete(t *testing.T) {
-	m := NewMemory(time.Minute)
+	m := NewMemory(time.Minute, 0)
 	ctx := context.Background()
 
 	_ = m.Set(ctx, "k", []byte("v"), 0)
@@ -100,7 +100,7 @@ func TestMemoryDelete(t *testing.T) {
 
 // TestMemoryGetDelete 校验一次性消费语义：首读命中且键被删除，后续读取未命中
 func TestMemoryGetDelete(t *testing.T) {
-	m := NewMemory(time.Minute)
+	m := NewMemory(time.Minute, 0)
 	ctx := context.Background()
 
 	_ = m.Set(ctx, "once", []byte("v"), 0)
@@ -118,7 +118,7 @@ func TestMemoryGetDelete(t *testing.T) {
 
 // TestMemoryGetDeleteExpired 校验已过期的键即使未被清理，消费时也不命中
 func TestMemoryGetDeleteExpired(t *testing.T) {
-	m := NewMemory(time.Minute)
+	m := NewMemory(time.Minute, 0)
 	ctx := context.Background()
 
 	_ = m.Set(ctx, "expired", []byte("v"), 20*time.Millisecond)
@@ -130,7 +130,7 @@ func TestMemoryGetDeleteExpired(t *testing.T) {
 
 // TestMemoryConcurrentConsume 校验并发消费同一键时只有一路命中
 func TestMemoryConcurrentConsume(t *testing.T) {
-	m := NewMemory(time.Minute)
+	m := NewMemory(time.Minute, 0)
 	ctx := context.Background()
 
 	_ = m.Set(ctx, "race", []byte("v"), 0)
@@ -155,7 +155,7 @@ func TestMemoryConcurrentConsume(t *testing.T) {
 
 // TestMemoryConcurrentReadWrite 校验并发读写无数据竞争（需配合 -race 运行）
 func TestMemoryConcurrentReadWrite(t *testing.T) {
-	m := NewMemory(time.Minute)
+	m := NewMemory(time.Minute, 0)
 	ctx := context.Background()
 
 	var wg sync.WaitGroup
@@ -175,7 +175,7 @@ func TestMemoryConcurrentReadWrite(t *testing.T) {
 
 // TestMemoryValueIsolation 校验写入后修改原切片不影响缓存内的值
 func TestMemoryValueIsolation(t *testing.T) {
-	m := NewMemory(time.Minute)
+	m := NewMemory(time.Minute, 0)
 	ctx := context.Background()
 
 	src := []byte("abc")
@@ -184,5 +184,58 @@ func TestMemoryValueIsolation(t *testing.T) {
 	val, ok, _ := m.Get(ctx, "iso")
 	if !ok || string(val) != "abc" {
 		t.Fatalf("缓存值 = %q, 期望 abc（不受原切片修改影响）", val)
+	}
+}
+
+// TestMemoryLRUEviction 校验超过容量后按最近最少使用顺序淘汰
+func TestMemoryLRUEviction(t *testing.T) {
+	m := NewMemory(time.Minute, 2)
+	defer m.Close()
+	ctx := context.Background()
+
+	_ = m.Set(ctx, "a", []byte("1"), 0)
+	_ = m.Set(ctx, "b", []byte("2"), 0)
+	// 访问 a 后 b 成为最久未使用项
+	if _, ok, _ := m.Get(ctx, "a"); !ok {
+		t.Fatal("a 应命中")
+	}
+	_ = m.Set(ctx, "c", []byte("3"), 0)
+
+	if _, ok, _ := m.Get(ctx, "b"); ok {
+		t.Fatal("b 应被 LRU 淘汰")
+	}
+	for _, key := range []string{"a", "c"} {
+		if _, ok, _ := m.Get(ctx, key); !ok {
+			t.Fatalf("键 %q 应保留", key)
+		}
+	}
+}
+
+// TestMemoryOverwriteDoesNotDuplicateEntry 校验覆盖写入不会额外占用容量
+func TestMemoryOverwriteDoesNotDuplicateEntry(t *testing.T) {
+	m := NewMemory(time.Minute, 2)
+	defer m.Close()
+	ctx := context.Background()
+
+	_ = m.Set(ctx, "a", []byte("1"), 0)
+	_ = m.Set(ctx, "a", []byte("2"), 0)
+	_ = m.Set(ctx, "b", []byte("3"), 0)
+
+	if len(m.items) != 2 {
+		t.Fatalf("条目数 = %d, 期望 2", len(m.items))
+	}
+	if val, ok, _ := m.Get(ctx, "a"); !ok || string(val) != "2" {
+		t.Fatalf("覆盖后 Get = (%q, %v), 期望 (2, true)", val, ok)
+	}
+}
+
+// TestMemoryCloseIdempotent 校验 Close 幂等
+func TestMemoryCloseIdempotent(t *testing.T) {
+	m := NewMemory(time.Millisecond, 1)
+	if err := m.Close(); err != nil {
+		t.Fatalf("首次 Close: %v", err)
+	}
+	if err := m.Close(); err != nil {
+		t.Fatalf("二次 Close: %v", err)
 	}
 }

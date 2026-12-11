@@ -5,6 +5,10 @@
 redis:
   host: 127.0.0.1
   port: 6379
+  # Redis ACL 用户名（Redis 6+），空表示 default 用户
+  username: ""
   password: ""
   db: 0
   pool_size: 10
+  # 是否启用 TLS（使用系统 CA 校验服务端证书）
+  tls_enabled: false

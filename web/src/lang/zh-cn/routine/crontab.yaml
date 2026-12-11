@@ -3,6 +3,9 @@ title: 任务标题
 handler: 任务处理器
 cronExpr: cron 表达式
 params: 任务参数
+timeout: 超时时间
+inheritGlobal: 继承全局
+timeoutTip: 秒，0 表示继承全局默认
 paramsTip: 'JSON 格式，可为空，如 ｛"keep_days": 30｝'
 source: 来源
 sourceCode: 代码
