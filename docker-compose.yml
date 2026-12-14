@@ -37,6 +37,7 @@ services:
       - upload_data:/app/static/upload
       # docker 专用配置文件（入库，必存在；只读挂载）
       - ./deploy/config.docker.yaml:/app/config.docker.yaml:ro
+    stop_grace_period: 20s
     restart: unless-stopped
 
   web:
@@ -53,9 +54,12 @@ services:
   redis:
     image: redis:8-alpine
     container_name: aigo-redis
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction"]
     # 映射到宿主机便于本地开发直连（仅绑回环避免公网暴露）；容器内服务间访问不受影响
     ports:
       - "127.0.0.1:${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redis_data:/data
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -66,3 +70,4 @@ services:
 volumes:
   pg_data:
   upload_data:
+  redis_data:

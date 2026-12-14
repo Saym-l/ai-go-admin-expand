@@ -16,8 +16,10 @@ import (
 	"github.com/ai-go-hub/ai-go-admin/internal/infra/database"
 	"github.com/ai-go-hub/ai-go-admin/internal/infra/queue"
 	_ "github.com/ai-go-hub/ai-go-admin/internal/infra/queue/jobs" // 空白导入注册队列任务处理器
+	"github.com/ai-go-hub/ai-go-admin/internal/infra/token"
 	"github.com/ai-go-hub/ai-go-admin/internal/middleware"
 	"github.com/ai-go-hub/ai-go-admin/internal/router"
+	queueRouter "github.com/ai-go-hub/ai-go-admin/internal/router/admin/queue"
 	"github.com/ai-go-hub/ai-go-admin/internal/task"
 	_ "github.com/ai-go-hub/ai-go-admin/internal/task/jobs" // 空白导入注册内置任务处理器
 
@@ -55,16 +57,39 @@ func Run(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("初始化数据库: %w", err)
 	}
 
+	// 启动中途若任意阶段失败，自动清理已启动的后台服务与基础设施连接
+	started := false
+	taskStarted := false
+	workerStarted := false
+	defer func() {
+		if !started {
+			if workerStarted {
+				queue.Manager().StopWorker()
+			}
+			if taskStarted {
+				task.Manager().Stop(5 * time.Second)
+			}
+			closeInfrastructure()
+		}
+	}()
+
+	// 启用 Redis 驱动的缓存/令牌在启动期执行连通性检查（fail-fast）
+	if err := checkRedisInfra(); err != nil {
+		return err
+	}
+
 	// 启动定时任务调度器
 	if err := task.Manager().Start(); err != nil {
 		return fmt.Errorf("启动定时任务调度器: %w", err)
 	}
+	taskStarted = true
 
 	// 内嵌启动队列消费者（独立 worker 部署形态下经 queue.worker.enabled=false 关闭）
 	if config.Get().Queue.Worker.Enabled {
 		if err := queue.Manager().StartWorker(); err != nil {
 			return fmt.Errorf("启动队列消费者: %w", err)
 		}
+		workerStarted = true
 	}
 
 	engine := gin.Default()
@@ -100,6 +125,7 @@ func Run(cmd *cobra.Command, args []string) error {
 		}
 		listenErr <- err
 	}()
+	started = true
 
 	signalCtx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
@@ -113,11 +139,13 @@ func Run(cmd *cobra.Command, args []string) error {
 		}
 		return nil
 	case <-signalCtx.Done():
+		// 收到首个退出信号后立即恢复默认信号处理，允许二次 Ctrl+C 强制退出
+		stop()
 		log.Printf("[serve] 收到退出信号，开始优雅关闭")
 	}
 
 	// 后台任务/队列 worker 与 HTTP 连接 drain 并发执行；asynq 自身会在 ShutdownTimeout 后把未完成任务推回队列。
-	// 入队客户端与缓存连接等基础设施在 HTTP drain 完成后关闭，避免中断仍在收尾的请求。
+	// 入队客户端、监控与缓存/令牌/数据库连接等基础设施在 HTTP drain 完成后关闭，避免中断仍在收尾的请求。
 	backgroundDone := make(chan struct{})
 	go func() {
 		stopBackgroundServices()
@@ -131,6 +159,26 @@ func Run(cmd *cobra.Command, args []string) error {
 	closeInfrastructure()
 	if shutdownErr != nil {
 		return fmt.Errorf("关闭 HTTP 服务: %w", shutdownErr)
+	}
+	log.Printf("[serve] 优雅关闭完成")
+	return nil
+}
+
+// checkRedisInfra 当缓存或令牌使用 Redis 驱动时，在启动期短超时探活实现 fail-fast
+func checkRedisInfra() error {
+	cfg := config.Get()
+	pingCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	if cfg.Cache.Driver == "redis" {
+		if err := cache.Manager().Ping(pingCtx); err != nil {
+			return fmt.Errorf("连接缓存 Redis: %w", err)
+		}
+	}
+	if cfg.Token.Driver == "redis" {
+		if err := token.Manager().Ping(pingCtx); err != nil {
+			return fmt.Errorf("连接令牌 Redis: %w", err)
+		}
 	}
 	return nil
 }
@@ -150,10 +198,19 @@ func stopBackgroundServices() {
 	wg.Wait()
 }
 
-// closeInfrastructure 关闭入队客户端与缓存连接资源；应在 HTTP 请求 drain 后调用
+// closeInfrastructure 关闭入队客户端、队列监控、缓存、令牌与数据库连接；应在 HTTP 请求 drain 后调用
 func closeInfrastructure() {
 	queue.Manager().CloseClient()
+	if err := queueRouter.Close(); err != nil {
+		log.Printf("[serve] 关闭队列监控连接失败: %v", err)
+	}
 	if err := cache.Close(); err != nil {
 		log.Printf("[serve] 关闭缓存资源失败: %v", err)
+	}
+	if err := token.Close(); err != nil {
+		log.Printf("[serve] 关闭令牌资源失败: %v", err)
+	}
+	if err := database.Close(); err != nil {
+		log.Printf("[serve] 关闭数据库连接失败: %v", err)
 	}
 }

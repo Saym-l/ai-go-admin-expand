@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 
 	"github.com/hibiken/asynq"
@@ -41,6 +42,7 @@ var (
 //
 //	var MailSend = queue.Register("mail:send", mailSendHandler)
 func Register[T any](kind string, handler Handler[T]) Job[T] {
+	kind = strings.TrimSpace(kind)
 	if kind == "" {
 		panic("queue: 任务类型名不能为空")
 	}
@@ -77,13 +79,25 @@ func Register[T any](kind string, handler Handler[T]) Job[T] {
 //	asynq.ProcessIn(time.Hour) 延迟入队
 //	asynq.Unique(time.Hour)    唯一性去重
 func (j Job[T]) Enqueue(ctx context.Context, payload T, opts ...asynq.Option) (*asynq.TaskInfo, error) {
+	if strings.TrimSpace(j.kind) == "" {
+		return nil, fmt.Errorf("queue: 未初始化的任务句柄")
+	}
 	data, err := json.Marshal(payload)
 	if err != nil {
 		return nil, fmt.Errorf("queue: 序列化任务 %q 载荷: %w", j.kind, err)
 	}
 
-	defaults := []asynq.Option{asynq.MaxRetry(config.Get().Queue.Retry)}
-	info, err := Manager().Client().EnqueueContext(ctx, asynq.NewTask(j.kind, data), append(defaults, opts...)...)
+	client, err := Manager().enqueueClient()
+	if err != nil {
+		return nil, fmt.Errorf("queue: 入队任务 %q: %w", j.kind, err)
+	}
+
+	retry := 3
+	if config.Initialized() {
+		retry = config.Get().Queue.Retry
+	}
+	defaults := []asynq.Option{asynq.MaxRetry(retry)}
+	info, err := client.EnqueueContext(ctx, asynq.NewTask(j.kind, data), append(defaults, opts...)...)
 	if err != nil {
 		return nil, fmt.Errorf("queue: 入队任务 %q: %w", j.kind, err)
 	}

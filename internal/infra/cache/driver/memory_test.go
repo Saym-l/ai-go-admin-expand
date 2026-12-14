@@ -10,6 +10,7 @@ import (
 // TestMemorySetGet 校验基本的写入与读取
 func TestMemorySetGet(t *testing.T) {
 	m := NewMemory(time.Minute, 0)
+	t.Cleanup(func() { _ = m.Close() })
 	ctx := context.Background()
 
 	if err := m.Set(ctx, "k1", []byte("v1"), 0); err != nil {
@@ -27,6 +28,7 @@ func TestMemorySetGet(t *testing.T) {
 // TestMemoryGetMissing 校验读取不存在的键返回 ok=false 且无错误
 func TestMemoryGetMissing(t *testing.T) {
 	m := NewMemory(time.Minute, 0)
+	t.Cleanup(func() { _ = m.Close() })
 
 	val, ok, err := m.Get(context.Background(), "not-exists")
 	if err != nil || ok || val != nil {
@@ -37,6 +39,7 @@ func TestMemoryGetMissing(t *testing.T) {
 // TestMemoryTTLExpire 校验带 TTL 的键到期后不可读
 func TestMemoryTTLExpire(t *testing.T) {
 	m := NewMemory(time.Minute, 0)
+	t.Cleanup(func() { _ = m.Close() })
 	ctx := context.Background()
 
 	_ = m.Set(ctx, "ttl-key", []byte("v"), 30*time.Millisecond)
@@ -52,6 +55,7 @@ func TestMemoryTTLExpire(t *testing.T) {
 // TestMemoryNoExpiry 校验 ttl<=0 的键永不过期
 func TestMemoryNoExpiry(t *testing.T) {
 	m := NewMemory(time.Minute, 0)
+	t.Cleanup(func() { _ = m.Close() })
 	ctx := context.Background()
 
 	_ = m.Set(ctx, "forever", []byte("v"), 0)
@@ -67,6 +71,7 @@ func TestMemoryNoExpiry(t *testing.T) {
 // TestMemoryOverwrite 校验重复写入覆盖旧值与旧 TTL
 func TestMemoryOverwrite(t *testing.T) {
 	m := NewMemory(time.Minute, 0)
+	t.Cleanup(func() { _ = m.Close() })
 	ctx := context.Background()
 
 	_ = m.Set(ctx, "k", []byte("old"), 20*time.Millisecond)
@@ -84,6 +89,7 @@ func TestMemoryOverwrite(t *testing.T) {
 // TestMemoryDelete 校验删除后不可读，删除不存在键不报错
 func TestMemoryDelete(t *testing.T) {
 	m := NewMemory(time.Minute, 0)
+	t.Cleanup(func() { _ = m.Close() })
 	ctx := context.Background()
 
 	_ = m.Set(ctx, "k", []byte("v"), 0)
@@ -101,6 +107,7 @@ func TestMemoryDelete(t *testing.T) {
 // TestMemoryGetDelete 校验一次性消费语义：首读命中且键被删除，后续读取未命中
 func TestMemoryGetDelete(t *testing.T) {
 	m := NewMemory(time.Minute, 0)
+	t.Cleanup(func() { _ = m.Close() })
 	ctx := context.Background()
 
 	_ = m.Set(ctx, "once", []byte("v"), 0)
@@ -119,6 +126,7 @@ func TestMemoryGetDelete(t *testing.T) {
 // TestMemoryGetDeleteExpired 校验已过期的键即使未被清理，消费时也不命中
 func TestMemoryGetDeleteExpired(t *testing.T) {
 	m := NewMemory(time.Minute, 0)
+	t.Cleanup(func() { _ = m.Close() })
 	ctx := context.Background()
 
 	_ = m.Set(ctx, "expired", []byte("v"), 20*time.Millisecond)
@@ -131,6 +139,7 @@ func TestMemoryGetDeleteExpired(t *testing.T) {
 // TestMemoryConcurrentConsume 校验并发消费同一键时只有一路命中
 func TestMemoryConcurrentConsume(t *testing.T) {
 	m := NewMemory(time.Minute, 0)
+	t.Cleanup(func() { _ = m.Close() })
 	ctx := context.Background()
 
 	_ = m.Set(ctx, "race", []byte("v"), 0)
@@ -156,6 +165,7 @@ func TestMemoryConcurrentConsume(t *testing.T) {
 // TestMemoryConcurrentReadWrite 校验并发读写无数据竞争（需配合 -race 运行）
 func TestMemoryConcurrentReadWrite(t *testing.T) {
 	m := NewMemory(time.Minute, 0)
+	t.Cleanup(func() { _ = m.Close() })
 	ctx := context.Background()
 
 	var wg sync.WaitGroup
@@ -176,6 +186,7 @@ func TestMemoryConcurrentReadWrite(t *testing.T) {
 // TestMemoryValueIsolation 校验写入后修改原切片不影响缓存内的值
 func TestMemoryValueIsolation(t *testing.T) {
 	m := NewMemory(time.Minute, 0)
+	t.Cleanup(func() { _ = m.Close() })
 	ctx := context.Background()
 
 	src := []byte("abc")
@@ -237,5 +248,26 @@ func TestMemoryCloseIdempotent(t *testing.T) {
 	}
 	if err := m.Close(); err != nil {
 		t.Fatalf("二次 Close: %v", err)
+	}
+}
+
+// TestMemoryEvictExpiredBeforeLive 校验超容淘汰时优先清理已过期僵尸键，不误淘汰有效热数据
+func TestMemoryEvictExpiredBeforeLive(t *testing.T) {
+	m := NewMemory(time.Hour, 2)
+	t.Cleanup(func() { _ = m.Close() })
+	ctx := context.Background()
+
+	_ = m.Set(ctx, "live", []byte("keep"), 0)
+	_ = m.Set(ctx, "expired", []byte("gone"), 20*time.Millisecond)
+	time.Sleep(40 * time.Millisecond)
+
+	// 写入新键触发超容（此时 expired 位于链表头部但已过期，live 位于尾部仍有效）
+	_ = m.Set(ctx, "fresh", []byte("new"), 0)
+
+	if val, ok, _ := m.Get(ctx, "live"); !ok || string(val) != "keep" {
+		t.Fatalf("有效键 live 不应被过期僵尸键挤出: (%q, %v)", val, ok)
+	}
+	if val, ok, _ := m.Get(ctx, "fresh"); !ok || string(val) != "new" {
+		t.Fatalf("新键 fresh 应存在: (%q, %v)", val, ok)
 	}
 }

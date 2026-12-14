@@ -67,6 +67,9 @@ func (h *AdminHandler) Login(c *gin.Context) {
 
 // Logout 管理员退出登录
 func (h *AdminHandler) Logout(c *gin.Context) {
+	// 无论是否携带有效主令牌，均清除可能残留的队列监控 Cookie
+	middleware.ClearQueueMonCookie(c)
+
 	admin := middleware.GetAdmin(c)
 	if admin == nil {
 		// 未登录，直接生成成功响应，其意图已自然完成

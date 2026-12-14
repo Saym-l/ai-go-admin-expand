@@ -18,14 +18,22 @@ type Redis struct {
 // NewRedis 创建 Redis 缓存驱动（go-redis 懒连接，构造时不建立连接）
 func NewRedis(host string, port int, username string, password string, db int, poolSize int, tlsEnabled bool) *Redis {
 	client := redis.NewClient(&redis.Options{
-		Addr:      redisx.Addr(host, port),
-		Username:  username,
-		Password:  password,
-		DB:        db,
-		PoolSize:  poolSize,
-		TLSConfig: redisx.TLSConfig(host, tlsEnabled),
+		Addr:         redisx.Addr(host, port),
+		Username:     username,
+		Password:     password,
+		DB:           db,
+		PoolSize:     poolSize,
+		TLSConfig:    redisx.TLSConfig(host, tlsEnabled),
+		DialTimeout:  5 * time.Second,
+		ReadTimeout:  3 * time.Second,
+		WriteTimeout: 3 * time.Second,
 	})
 	return &Redis{client: client}
+}
+
+// Ping 检测 Redis 连通性
+func (r *Redis) Ping(ctx context.Context) error {
+	return r.client.Ping(ctx).Err()
 }
 
 // Get 获取键值，ok=false 表示键不存在或已过期

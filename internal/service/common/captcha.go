@@ -1,6 +1,8 @@
 package common
 
 import (
+	"context"
+
 	"github.com/ai-go-hub/ai-go-admin/internal/infra/captcha"
 )
 
@@ -14,11 +16,11 @@ func NewCaptchaService() *CaptchaService {
 }
 
 // Create 创建点选验证码
-func (s *CaptchaService) Create() (*captcha.Result, error) {
-	return captcha.Create()
+func (s *CaptchaService) Create(ctx context.Context) (*captcha.Result, error) {
+	return captcha.Create(ctx)
 }
 
 // Verify 校验点选验证码
-func (s *CaptchaService) Verify(req captcha.Request) (bool, error) {
-	return captcha.Check(req, false)
+func (s *CaptchaService) Verify(ctx context.Context, req captcha.Request) (bool, error) {
+	return captcha.Check(ctx, req, false)
 }

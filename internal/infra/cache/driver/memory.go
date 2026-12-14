@@ -21,6 +21,7 @@ type Memory struct {
 	lru        *list.List
 	maxEntries int
 	stopCh     chan struct{}
+	doneCh     chan struct{}
 	closeOnce  sync.Once
 }
 
@@ -35,6 +36,7 @@ func NewMemory(cleanupInterval time.Duration, maxEntries int) *Memory {
 		lru:        list.New(),
 		maxEntries: maxEntries,
 		stopCh:     make(chan struct{}),
+		doneCh:     make(chan struct{}),
 	}
 	go m.cleanupLoop(cleanupInterval)
 	return m
@@ -110,17 +112,27 @@ func (m *Memory) GetDelete(_ context.Context, key string) ([]byte, bool, error) 
 	return copyBytes(item.val), true, nil
 }
 
-// Close 停止后台过期键清理 goroutine
+// Close 停止后台过期键清理 goroutine 并等待退出，释放内存引用
 func (m *Memory) Close() error {
 	m.closeOnce.Do(func() {
 		close(m.stopCh)
+		<-m.doneCh
+		m.mu.Lock()
+		m.items = make(map[string]*list.Element)
+		m.lru.Init()
+		m.mu.Unlock()
 	})
 	return nil
 }
 
-// expired 判断条目是否已过期
+// expired 判断条目当前是否已过期
 func (item memoryItem) expired() bool {
-	return !item.expiredAt.IsZero() && !time.Now().Before(item.expiredAt)
+	return item.expiredAtTime(time.Now())
+}
+
+// expiredAtTime 按给定基准时间判断条目是否已过期（避免循环内重复调用 time.Now）
+func (item memoryItem) expiredAtTime(now time.Time) bool {
+	return !item.expiredAt.IsZero() && !now.Before(item.expiredAt)
 }
 
 // removeElement 移除链表元素与索引（调用方必须持有锁）
@@ -130,11 +142,21 @@ func (m *Memory) removeElement(element *list.Element) {
 	m.lru.Remove(element)
 }
 
-// evictOverflow 按 LRU 淘汰超出容量的条目（调用方必须持有锁）
+// sweepExpiredLocked 清理当前已过期的全部条目（调用方必须持有锁）
+func (m *Memory) sweepExpiredLocked(now time.Time) {
+	for _, element := range m.items {
+		if element.Value.(*memoryItem).expiredAtTime(now) {
+			m.removeElement(element)
+		}
+	}
+}
+
+// evictOverflow 超出容量时优先清理过期条目，仍超容再按 LRU 淘汰（调用方必须持有锁）
 func (m *Memory) evictOverflow() {
-	if m.maxEntries <= 0 {
+	if m.maxEntries <= 0 || len(m.items) <= m.maxEntries {
 		return
 	}
+	m.sweepExpiredLocked(time.Now())
 	for len(m.items) > m.maxEntries {
 		back := m.lru.Back()
 		if back == nil {
@@ -146,17 +168,15 @@ func (m *Memory) evictOverflow() {
 
 // cleanupLoop 周期清理过期键，防止长期不再访问的过期键滞留内存
 func (m *Memory) cleanupLoop(interval time.Duration) {
+	defer close(m.doneCh)
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
 		select {
 		case <-ticker.C:
+			now := time.Now()
 			m.mu.Lock()
-			for _, element := range m.items {
-				if element.Value.(*memoryItem).expired() {
-					m.removeElement(element)
-				}
-			}
+			m.sweepExpiredLocked(now)
 			m.mu.Unlock()
 		case <-m.stopCh:
 			return

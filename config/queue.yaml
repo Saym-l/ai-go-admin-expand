@@ -18,6 +18,8 @@ queue:
     enabled: true
     # 消费并发数（worker goroutine 数）
     concurrency: 10
+    # 优雅停机等待进行中任务完成的最长时间（秒）；超时后未完成任务推回队列
+    shutdown_timeout: 10
     # 队列名: 权重（加权优先级，多队列时按权重比例分配消费机会）
     queues:
       default: 1

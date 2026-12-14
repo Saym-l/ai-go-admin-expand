@@ -6,7 +6,7 @@ params: Params
 timeout: Timeout
 inheritGlobal: Inherit Global
 timeoutTip: Seconds, 0 means inherit global default
-paramsTip: 'JSON format, optional, e.g. ｛"keep_days": 30｝'
+paramsTip: "JSON format, optional, e.g. {'{'}\"keep_days\": 30{'}'}"
 source: Source
 sourceCode: Code
 sourceManual: Manual
@@ -24,3 +24,7 @@ success: Success
 fail: Fail
 cronExprTip: Supports standard 5-field (minute) or 6-field (second) expressions, e.g. 0 3 * * * or */5 * * * * *
 nameTip: Unique identifier, lowercase letters and underscores recommended
+enable: Enable
+disable: Disable
+messageDetail: Message Detail
+codeJobDeleteTip: Code job "{name}" is enabled and cannot be deleted directly

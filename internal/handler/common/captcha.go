@@ -20,7 +20,7 @@ func NewCaptchaHandler(svc *svcCommon.CaptchaService) *CaptchaHandler {
 
 // Create 创建点选验证码
 func (h *CaptchaHandler) Create(c *gin.Context) {
-	result, err := h.svc.Create()
+	result, err := h.svc.Create(c.Request.Context())
 	if err != nil {
 		httpx.Fail(c, httpx.WithMessage(err.Error()))
 		return
@@ -36,7 +36,7 @@ func (h *CaptchaHandler) Verify(c *gin.Context) {
 		return
 	}
 
-	_, err := h.svc.Verify(req)
+	_, err := h.svc.Verify(c.Request.Context(), req)
 	if err != nil {
 		httpx.Fail(c, httpx.WithMessage(err.Error()))
 		return

@@ -167,7 +167,7 @@ func (r *Repository[T]) Update(ctx context.Context, entity map[string]any, opts 
 		return err
 	}
 
-	q := r.DB().Model(new(T)).Where(pkField+" = ?", opts.PrimaryKeyValue)
+	q := r.DB().WithContext(ctx).Model(new(T)).Where(pkField+" = ?", opts.PrimaryKeyValue)
 
 	// 入库字段的选择与忽略
 	if len(opts.SelectFields) > 0 {

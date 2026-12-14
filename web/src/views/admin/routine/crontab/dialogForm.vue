@@ -22,7 +22,7 @@
                 <el-form
                     ref="formRef"
                     @submit.prevent=""
-                    @keyup.enter="manager.submitForm(formRef)"
+                    @keyup.enter="onFormEnter"
                     :model="formItems"
                     :label-position="config.layout.shrink ? 'top' : 'right'"
                     :label-width="manager.form.labelWidth + 'px'"
@@ -76,6 +76,7 @@
                         <el-input-number
                             v-model="formItems.timeout"
                             :min="0"
+                            :max="2147483647"
                             :step="1"
                             step-strictly
                             :placeholder="t('routine.crontab.timeoutTip')"
@@ -85,8 +86,8 @@
 
                     <el-form-item :label="t('routine.crontab.status')" prop="status">
                         <el-radio-group v-model="formItems.status">
-                            <el-radio value="enable">enable</el-radio>
-                            <el-radio value="disable">disable</el-radio>
+                            <el-radio value="enable">{{ t('routine.crontab.enable') }}</el-radio>
+                            <el-radio value="disable">{{ t('routine.crontab.disable') }}</el-radio>
                         </el-radio-group>
                     </el-form-item>
 
@@ -112,7 +113,7 @@ import request from '@/utils/request'
 import { useConfig } from '@/stores/config'
 import { buildValidatorRule } from '@/utils/validate'
 import type { FormItemRule } from 'element-plus'
-import { computed, onMounted, ref, useTemplateRef, watch } from 'vue'
+import { computed, ref, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 interface Props {
@@ -142,22 +143,33 @@ interface HandlerItem {
     desc: string
 }
 const handlerList = ref<HandlerItem[]>([])
+let handlersLoaded = false
 
 const loadHandlers = () => {
+    if (handlersLoaded) return
     request({
         url: '/admin/routine/crontab/handlers',
         method: 'GET',
     }).then((res) => {
         handlerList.value = res.data.data.list
+        handlersLoaded = true
     })
 }
 
-onMounted(loadHandlers)
+// 忽略 textarea 内的回车，避免输入多行 JSON 参数时误触发表单提交
+const onFormEnter = (e: KeyboardEvent) => {
+    const target = e.target as HTMLElement | null
+    if (target && target.tagName === 'TEXTAREA') return
+    props.manager.submitForm(formRef.value)
+}
 
-// 新增时默认启用
+// 打开弹窗时懒加载处理器列表，并在新增时设置默认值
 watch(
     () => props.manager.form.operate,
     (operate) => {
+        if (operate === 'create' || operate === 'update') {
+            loadHandlers()
+        }
         if (operate == 'create') {
             if (!formItems.value.status) {
                 formItems.value.status = 'enable'

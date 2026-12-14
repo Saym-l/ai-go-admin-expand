@@ -278,6 +278,8 @@
 		archived: '已归档', completed: '已完成', aggregating: '聚合中',
 	}
 
+	var hasOwn = Object.prototype.hasOwnProperty
+
 	// 时长格式转换：3h2m5s → 3时2分5秒；2 days → 2天
 	function cnvDur(s) {
 		return s
@@ -289,9 +291,9 @@
 
 	// 正则规则（参数化文案），按序匹配
 	var RULES = [
-		// 时间：in 3h2m5s / 5m3s ago
-		[/^in (.+)$/, function (m) { return cnvDur(m[1]) + '后' }],
-		[/^(.+?)( ago)$/, function (m) { return cnvDur(m[1]) + '前' }],
+		// 时间：仅匹配合法时长格式（in 3h2m5s / 5m3s ago / 2 days ago），避免误改写英文报错信息
+		[/^in (\d+\s*days?(?:\s+\d+[hms])*|(?:\d+h)?(?:\d+m)?(?:\d+s)?)$/, function (m) { return cnvDur(m[1]) + '后' }],
+		[/^(\d+\s*days?(?:\s+\d+[hms])*|(?:\d+h)?(?:\d+m)?(?:\d+s)?)( ago)$/, function (m) { return cnvDur(m[1]) + '前' }],
 		// 独立时长字符串（stringifyDuration 直接展示，如 Redis 运行时间）
 		[/^(\d+) days?$/, function (m) { return m[1] + ' 天' }],
 		[/^(\d+h)?(\d+m)?(\d+)s$/, function (m) { return cnvDur(m[0]) }],
@@ -299,7 +301,7 @@
 		[/^Currently: Every (\d+) seconds?$/, function (m) { return '当前：每 ' + m[1] + ' 秒' }],
 		[/^(\d+) seconds?$/, function (m) { return m[1] + ' 秒' }],
 		// 批量操作 snackbar
-		[/^(\d+) (pending|scheduled|retry|archived|aggregating|completed) tasks? deleted$/, function (m) { return '已删除 ' + m[1] + ' 个' + STATE[m[2]] + '任务' }],
+		[/^(\d+) (pending|scheduled|retry|archived|aggregating|completed) tasks? deleted$/, function (m) { return '已删除 ' + m[1] + ' 个' + (hasOwn.call(STATE, m[2]) ? STATE[m[2]] : m[2]) + '任务' }],
 		[/^(\d+) retry tasks? (?:is|are) now pending$/, function (m) { return m[1] + ' 个待重试任务已转为待处理' }],
 		[/^(\d+) retry tasks? (?:is|are) now archived$/, function (m) { return m[1] + ' 个待重试任务已归档' }],
 		[/^Cancelation signal sent to (\d+) tasks?$/, function (m) { return '已向 ' + m[1] + ' 个任务发送取消信号' }],
@@ -308,7 +310,7 @@
 		[/^All tasks in group (.+) are now archived$/, function (m) { return '分组 ' + m[1] + ' 中的全部任务已归档' }],
 		[/^All tasks in group (.+) deleted$/, function (m) { return '分组 ' + m[1] + ' 中的全部任务已删除' }],
 		// 空状态
-		[/^No (\w+) tasks at this time\.$/, function (m) { return '当前暂无' + (STATE[m[1]] || m[1]) + '任务。' }],
+		[/^No (\w+) tasks at this time\.$/, function (m) { return '当前暂无' + (hasOwn.call(STATE, m[1]) ? STATE[m[1]] : m[1]) + '任务。' }],
 		// 分页：1–10 of 25
 		[/^(\d+)[–-](\d+) of (\d+)$/, function (m) { return '第 ' + m[1] + '–' + m[2] + ' 条，共 ' + m[3] + ' 条' }],
 		[/^(\d+)[–-](\d+) of more than (\d+)$/, function (m) { return '第 ' + m[1] + '–' + m[2] + ' 条，超过 ' + m[3] + ' 条' }],
@@ -323,7 +325,7 @@
 		if (!text) return text
 		var trimmed = text.trim()
 		if (!trimmed || !/[A-Za-z]/.test(trimmed)) return text
-		var zh = EXACT[trimmed]
+		var zh = hasOwn.call(EXACT, trimmed) ? EXACT[trimmed] : null
 		if (!zh) {
 			for (var i = 0; i < RULES.length; i++) {
 				var m = trimmed.match(RULES[i][0])
@@ -345,15 +347,33 @@
 	}
 
 	// 元素整体翻译：后代全为文本节点时拼接匹配复合句。
-	// 命中则将译文写入首个文本节点、清空其余（不增删节点，避免破坏 React 持有的节点引用）
+	// 命中则记录原始各文本节点片段，并将译文写入首个文本节点、清空其余
+	// （不增删节点，避免破坏 React 持有的节点引用；后续单个插值文本更新时基于原始片段重译）
 	function tryTranslateElement(el) {
 		if (!hasOnlyTextDescendants(el)) return false
-		var full = ''
-		for (var i = 0; i < el.childNodes.length; i++) full += el.childNodes[i].nodeValue
+		var count = el.childNodes.length
+		var parts = el.__agOrigParts
+		if (parts && parts.length === count) {
+			// 已翻译过的复合句：合并 React 新写入的文本节点变化
+			for (var k = 0; k < count; k++) {
+				var cur = el.childNodes[k].nodeValue
+				if (k === 0) {
+					if (cur !== el.__agRendered) parts[0] = cur
+				} else if (cur !== '') {
+					parts[k] = cur
+				}
+			}
+		} else {
+			parts = []
+			for (var i = 0; i < count; i++) parts.push(el.childNodes[i].nodeValue)
+		}
+		var full = parts.join('')
 		var zh = translateText(full)
 		if (zh === full) return false
+		el.__agOrigParts = parts
+		el.__agRendered = zh
 		el.childNodes[0].nodeValue = zh
-		for (var j = 1; j < el.childNodes.length; j++) el.childNodes[j].nodeValue = ''
+		for (var j = 1; j < count; j++) el.childNodes[j].nodeValue = ''
 		return true
 	}
 
@@ -400,25 +420,32 @@
 	function bootstrap() {
 		translateTree(document.documentElement)
 		var scheduled = false
-		var pending = []
+		var pending = new Set()
 		function flush() {
 			scheduled = false
-			var nodes = pending
-			pending = []
+			var nodes = Array.from(pending)
+			pending.clear()
 			for (var i = 0; i < nodes.length; i++) {
 				var n = nodes[i]
-				if (n.nodeType === Node.TEXT_NODE) translateNode(n)
-				else translateTree(n)
+				if (n.nodeType === Node.TEXT_NODE) {
+					var parent = n.parentElement
+					if (parent && parent.childNodes.length > 1 && tryTranslateElement(parent)) {
+						continue
+					}
+					translateNode(n)
+				} else {
+					translateTree(n)
+				}
 			}
 		}
 		var observer = new MutationObserver(function (mutations) {
 			for (var i = 0; i < mutations.length; i++) {
 				var mu = mutations[i]
-				if (mu.type === 'characterData') pending.push(mu.target)
+				if (mu.type === 'characterData') pending.add(mu.target)
 				else if (mu.type === 'attributes') translateAttrs(mu.target)
-				else for (var j = 0; j < mu.addedNodes.length; j++) pending.push(mu.addedNodes[j])
+				else for (var j = 0; j < mu.addedNodes.length; j++) pending.add(mu.addedNodes[j])
 			}
-			if (!scheduled && pending.length) {
+			if (!scheduled && pending.size) {
 				scheduled = true
 				// 微任务合帧：React 一次渲染触发大量 mutation，批量处理避免逐条翻译
 				setTimeout(flush, 0)

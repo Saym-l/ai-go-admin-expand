@@ -1,23 +1,24 @@
 <template>
-    <div class="iframe-main" v-loading="state.loading">
-        <iframe :src="state.iframeSrc" :style="iframeStyle(35)" height="100%" width="100%" id="iframe" @load="hideLoading"></iframe>
+    <div class="iframe-main" v-loading="loading">
+        <iframe :src="iframeSrc" :style="iframeStyle(35)" height="100%" width="100%" id="iframe" @load="hideLoading"></iframe>
     </div>
 </template>
 
 <script setup lang="ts">
 import { mainHeight as iframeStyle } from '@/utils/layout'
-import { reactive } from 'vue'
-import { useRouter } from 'vue-router'
+import { computed, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 
-const router = useRouter()
+const route = useRoute()
+const loading = ref(true)
+const iframeSrc = computed(() => (route.meta.url as string) || '')
 
-const state = reactive({
-    loading: true,
-    iframeSrc: router.currentRoute.value.meta.url as string,
+watch(iframeSrc, () => {
+    loading.value = true
 })
 
 const hideLoading = () => {
-    state.loading = false
+    loading.value = false
 }
 </script>
 

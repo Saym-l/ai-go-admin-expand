@@ -34,18 +34,32 @@ const (
 func AdminLog() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		fullPath := c.FullPath()
+		actualPath := c.Request.URL.Path
 		if fullPath == "" {
-			fullPath = c.Request.URL.Path
+			fullPath = actualPath
+		}
+		// 通配符路由（如 /admin/queue/mon/*filepath）记录真实请求路径，便于审计定位具体操作对象
+		logURL := fullPath
+		if strings.Contains(fullPath, "/*") {
+			logURL = actualPath
 		}
 
 		// 构建权限检查路径，用于匹配 AdminRule 的 name 字段
-		adminPath := config.Get().Server.AdminBaseRoutePath
+		adminPath := strings.TrimRight(config.Get().Server.AdminBaseRoutePath, "/")
 		checkPath := permission.BuildCheckPath(fullPath)
 
-		// 仅记录管理后台请求
-		// 仅记录 POST 请求
-		// 额外排除 list 请求
-		if !strings.HasPrefix(fullPath, adminPath+"/") || c.Request.Method != http.MethodPost || strings.HasSuffix(checkPath, "/list") {
+		// 仅记录管理后台写请求：
+		// - 常规后台接口仅使用 POST（排除 /list 查询）
+		// - 队列监控 asynqmon 的 API 使用 POST/PUT/DELETE/PATCH 写操作，一并纳入审计
+		isQueueMonAPI := strings.HasPrefix(actualPath, adminPath+"/queue/mon/api/")
+		isWriteMethod := c.Request.Method == http.MethodPost
+		if isQueueMonAPI {
+			switch c.Request.Method {
+			case http.MethodPost, http.MethodPut, http.MethodDelete, http.MethodPatch:
+				isWriteMethod = true
+			}
+		}
+		if !strings.HasPrefix(actualPath, adminPath+"/") || !isWriteMethod || strings.HasSuffix(checkPath, "/list") {
 			c.Next()
 			return
 		}
@@ -79,7 +93,7 @@ func AdminLog() gin.HandlerFunc {
 			go func() {
 				defer func() {
 					if rec := recover(); rec != nil {
-						log.Printf("[admin_log] 写入操作日志 panic: %s %v", fullPath, rec)
+						log.Printf("[admin_log] 写入操作日志 panic: %s %v", logURL, rec)
 					}
 				}()
 
@@ -94,7 +108,7 @@ func AdminLog() gin.HandlerFunc {
 				entry := model.AdminLog{
 					AdminID:   adminID,
 					Username:  adminName,
-					URL:       fullPath,
+					URL:       logURL,
 					Title:     title,
 					IP:        clientIP,
 					UserAgent: userAgent,
@@ -104,7 +118,7 @@ func AdminLog() gin.HandlerFunc {
 				}
 
 				if err := repo.Create(context.Background(), &entry, repository.Options{}); err != nil {
-					log.Printf("[admin_log] 写入操作日志失败: %s %v", fullPath, err)
+					log.Printf("[admin_log] 写入操作日志失败: %s %v", logURL, err)
 				}
 			}()
 		}()

@@ -3,7 +3,9 @@ package jobs
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/hibiken/asynq"
 
@@ -23,9 +25,16 @@ type MailPayload struct {
 //
 // 用法：jobs.MailSend.Enqueue(ctx, jobs.MailPayload{To: "...", Subject: "...", Body: "..."})
 var MailSend = queue.Register("mail:send", func(ctx context.Context, p MailPayload) error {
-	if p.To == "" || p.Subject == "" {
+	if strings.TrimSpace(p.To) == "" || strings.TrimSpace(p.Subject) == "" {
 		// 参数错误重试无意义，包装 SkipRetry 直接入 archive
 		return fmt.Errorf("mail: 收件人与主题不能为空: %w", asynq.SkipRetry)
 	}
-	return mail.Send(ctx, p.To, p.Subject, p.Body, p.HTML)
+	if err := mail.Send(ctx, p.To, p.Subject, p.Body, p.HTML); err != nil {
+		// 配置缺失或收件人格式错误重试无意义，直接入 archive
+		if errors.Is(err, mail.ErrInvalidConfig) || errors.Is(err, mail.ErrInvalidAddress) {
+			return fmt.Errorf("%w: %w", err, asynq.SkipRetry)
+		}
+		return err
+	}
+	return nil
 })

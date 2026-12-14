@@ -4,6 +4,7 @@ import (
 	"strconv"
 
 	"github.com/ai-go-hub/ai-go-admin/internal/handler"
+	"github.com/ai-go-hub/ai-go-admin/internal/infra/mail"
 	"github.com/ai-go-hub/ai-go-admin/internal/kit/httpx"
 	"github.com/ai-go-hub/ai-go-admin/internal/middleware"
 	"github.com/ai-go-hub/ai-go-admin/internal/model"
@@ -14,7 +15,6 @@ import (
 	"github.com/ai-go-hub/ai-go-admin/pkg/util"
 
 	"github.com/gin-gonic/gin"
-	"gopkg.in/gomail.v2"
 )
 
 // ConfigHandler 系统配置控制器
@@ -136,18 +136,20 @@ func (h *ConfigHandler) SendTestMail(c *gin.Context) {
 		return
 	}
 
-	m := gomail.NewMessage()
-	m.SetHeader("From", req.SMTPSenderMail)
-	m.SetHeader("To", req.TestMail)
-	m.SetHeader("Subject", "这是一封测试邮件 - "+req.Name)
-	m.SetBody("text/plain", "恭喜您，收到此邮件即表示您的邮件服务配置正确！")
-
-	d := gomail.NewDialer(req.SMTPServer, port, req.SMTPUser, req.SMTPPass)
-	if req.SMTPVerify == "SSL" {
-		d.SSL = true
-	}
-
-	if err := d.DialAndSend(m); err != nil {
+	err = mail.SendWithConfig(c.Request.Context(), mail.SMTPConfig{
+		Host:         req.SMTPServer,
+		Port:         port,
+		User:         req.SMTPUser,
+		Pass:         req.SMTPPass,
+		Sender:       req.SMTPSenderMail,
+		Verification: req.SMTPVerify,
+	}, mail.Message{
+		To:      req.TestMail,
+		Subject: "这是一封测试邮件 - " + req.Name,
+		Body:    "恭喜您，收到此邮件即表示您的邮件服务配置正确！",
+		HTML:    false,
+	})
+	if err != nil {
 		httpx.Fail(c, httpx.WithMessage("邮件发送失败: "+err.Error()))
 		return
 	}

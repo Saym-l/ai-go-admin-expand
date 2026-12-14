@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
+	"math"
 	"os"
 	"strings"
 	"sync"
@@ -54,6 +56,7 @@ type TokenExpireConfig struct {
 // 令牌配置
 type TokenConfig struct {
 	Driver string            `mapstructure:"driver"`
+	Prefix string            `mapstructure:"prefix"`
 	Expire TokenExpireConfig `mapstructure:"expire"`
 	Redis  RedisConfig       `mapstructure:"redis"`
 }
@@ -141,9 +144,10 @@ type CacheConfig struct {
 
 // 队列消费者配置
 type QueueWorkerConfig struct {
-	Enabled     bool           `mapstructure:"enabled"`
-	Concurrency int            `mapstructure:"concurrency"`
-	Queues      map[string]int `mapstructure:"queues"`
+	Enabled         bool           `mapstructure:"enabled"`
+	Concurrency     int            `mapstructure:"concurrency"`
+	ShutdownTimeout int            `mapstructure:"shutdown_timeout"`
+	Queues          map[string]int `mapstructure:"queues"`
 }
 
 // 队列配置
@@ -198,97 +202,115 @@ var (
 
 // 初始化配置系统
 func Init() error {
-	if vip == nil {
-		vip = viper.New()
-		vip.SetConfigType("yaml")
+	mu.Lock()
+	defer mu.Unlock()
+	if vip != nil {
+		return nil
+	}
 
-		// 从嵌入资源读取 config 目录下所有 yaml 文件
-		names, err := fs.Glob(assets.FS, "config/*.yaml")
+	v := viper.New()
+	v.SetConfigType("yaml")
+
+	// 从嵌入资源读取 config 目录下所有 yaml 文件
+	names, err := fs.Glob(assets.FS, "config/*.yaml")
+	if err != nil {
+		return fmt.Errorf("get embedded config files: %w", err)
+	}
+	for _, name := range names {
+		data, err := fs.ReadFile(assets.FS, name)
 		if err != nil {
-			return fmt.Errorf("get embedded config files: %w", err)
+			return fmt.Errorf("read embedded config file %s: %w", name, err)
 		}
-		for _, name := range names {
-			data, err := fs.ReadFile(assets.FS, name)
-			if err != nil {
-				return fmt.Errorf("read embedded config file %s: %w", name, err)
-			}
-			if err := vip.MergeConfig(bytes.NewReader(data)); err != nil {
-				return fmt.Errorf("merge embedded config file %s: %w", name, err)
-			}
-		}
-
-		// 加载外置环境配置文件（读取外置文件覆盖，并非嵌入了二进制的文件）：
-		// 默认根目录 .env.yaml（不存在不报错）；CONFIG_FILE 环境变量指定时替代之（显式指定必须存在）
-		// docker 部署经 CONFIG_FILE 加载 deploy/config.docker.yaml，与本地 .env.yaml 互不干扰
-		configFile := ".env.yaml"
-		explicit := false
-		if cf := os.Getenv("CONFIG_FILE"); cf != "" {
-			configFile = cf
-			explicit = true
-		}
-		if f, err := os.Open(configFile); err == nil {
-			defer f.Close()
-			if err := vip.MergeConfig(f); err != nil {
-				return fmt.Errorf("merge config file %s: %w", configFile, err)
-			}
-		} else if explicit {
-			return fmt.Errorf("open config file %s: %w", configFile, err)
-		}
-
-		// 支持环境变量覆盖
-		vip.SetEnvKeyReplacer(strings.NewReplacer(".", "_", "-", "_"))
-		vip.AutomaticEnv()
-
-		// 解析到结构体
-		if err := vip.Unmarshal(config); err != nil {
-			return fmt.Errorf("unmarshal config: %w", err)
-		}
-
-		mergeRedisFallback()
-
-		if err := validateLoadedConfig(); err != nil {
-			return fmt.Errorf("validate config: %w", err)
+		if err := v.MergeConfig(bytes.NewReader(data)); err != nil {
+			return fmt.Errorf("merge embedded config file %s: %w", name, err)
 		}
 	}
+
+	// 加载外置环境配置文件（读取外置文件覆盖，并非嵌入了二进制的文件）：
+	// 默认根目录 .env.yaml（不存在不报错）；CONFIG_FILE 环境变量指定时替代之（显式指定必须存在）
+	// docker 部署经 CONFIG_FILE 加载 deploy/config.docker.yaml，与本地 .env.yaml 互不干扰
+	configFile := ".env.yaml"
+	explicit := false
+	if cf := os.Getenv("CONFIG_FILE"); cf != "" {
+		configFile = cf
+		explicit = true
+	}
+	if f, err := os.Open(configFile); err == nil {
+		defer f.Close()
+		if err := v.MergeConfig(f); err != nil {
+			return fmt.Errorf("merge config file %s: %w", configFile, err)
+		}
+	} else if explicit {
+		return fmt.Errorf("open config file %s: %w", configFile, err)
+	}
+
+	// 支持环境变量覆盖
+	v.SetEnvKeyReplacer(strings.NewReplacer(".", "_", "-", "_"))
+	v.AutomaticEnv()
+
+	// 解析到局部结构体，全部校验通过后再原子写入全局状态，避免失败留下脏状态
+	cfg := new(Config)
+	if err := v.Unmarshal(cfg); err != nil {
+		return fmt.Errorf("unmarshal config: %w", err)
+	}
+
+	mergeRedisFallback(cfg)
+
+	if err := validateLoadedConfig(cfg); err != nil {
+		return fmt.Errorf("validate config: %w", err)
+	}
+
+	vip = v
+	config = cfg
 	return nil
 }
 
 // mergeRedisFallback 各组件（cache/queue/token）redis 段的零值字段继承顶层 redis 段
 //
-// 零值即视为未配置：故无法显式覆盖为「空密码/db 0」等零值本身，
-// 如需完全独立的连接（如另一实例），字段自然非零不受影响。
-func mergeRedisFallback() {
-	base := config.Redis
-	merge := func(target *RedisConfig) {
-		if target.Host == "" {
+// 当组件显式指定了与顶层不同的 host 时，视为指向独立 Redis 实例：不再继承顶层凭据/DB/TLS，
+// 仅在未指定端口时兜底 6379。queue.redis.pool_size 不继承顶层固定值，允许 asynq 按并发度自适应。
+func mergeRedisFallback(cfg *Config) {
+	base := cfg.Redis
+	merge := func(target *RedisConfig, inheritPoolSize bool) {
+		targetHost := strings.TrimSpace(target.Host)
+		baseHost := strings.TrimSpace(base.Host)
+		independent := targetHost != "" && targetHost != baseHost
+
+		if targetHost == "" {
 			target.Host = base.Host
 		}
 		if target.Port == 0 {
-			target.Port = base.Port
+			if independent {
+				target.Port = 6379
+			} else {
+				target.Port = base.Port
+			}
 		}
-		if target.Username == "" {
-			target.Username = base.Username
-		}
-		if target.Password == "" {
-			target.Password = base.Password
-		}
-		if target.DB == 0 {
-			target.DB = base.DB
-		}
-		if target.PoolSize == 0 {
-			target.PoolSize = base.PoolSize
-		}
-		if !target.TLSEnabled {
-			target.TLSEnabled = base.TLSEnabled
+		if !independent {
+			if target.Username == "" {
+				target.Username = base.Username
+			}
+			if target.Password == "" {
+				target.Password = base.Password
+			}
+			if target.DB == 0 {
+				target.DB = base.DB
+			}
+			if !target.TLSEnabled {
+				target.TLSEnabled = base.TLSEnabled
+			}
+			if inheritPoolSize && target.PoolSize == 0 {
+				target.PoolSize = base.PoolSize
+			}
 		}
 	}
-	merge(&config.Cache.Redis)
-	merge(&config.Queue.Redis)
-	merge(&config.Token.Redis)
+	merge(&cfg.Cache.Redis, true)
+	merge(&cfg.Queue.Redis, false)
+	merge(&cfg.Token.Redis, true)
 }
 
 // validateLoadedConfig 校验已合并的配置，避免拼写错误或明显非法值在运行期静默降级
-func validateLoadedConfig() error {
+func validateLoadedConfig(cfg *Config) error {
 	var errs []error
 	add := func(err error) {
 		if err != nil {
@@ -296,33 +318,50 @@ func validateLoadedConfig() error {
 		}
 	}
 
-	if config.Cache.Driver != "memory" && config.Cache.Driver != "redis" {
-		add(fmt.Errorf("cache.driver 仅支持 memory|redis，当前为 %q", config.Cache.Driver))
+	if cfg.Cache.Driver != "memory" && cfg.Cache.Driver != "redis" {
+		add(fmt.Errorf("cache.driver 仅支持 memory|redis，当前为 %q", cfg.Cache.Driver))
 	}
-	if config.Cache.Memory.CleanupInterval < 0 {
+	if cfg.Cache.Memory.CleanupInterval < 0 {
 		add(fmt.Errorf("cache.memory.cleanup_interval 不能为负数"))
 	}
-	if config.Cache.Memory.MaxEntries < 0 {
+	if cfg.Cache.Memory.MaxEntries < 0 {
 		add(fmt.Errorf("cache.memory.max_entries 不能为负数"))
 	}
-	if config.Cache.Driver == "redis" {
-		add(validateRedisConfig("cache.redis", config.Cache.Redis))
+	if cfg.Cache.Driver == "redis" {
+		add(validateRedisConfig("cache.redis", cfg.Cache.Redis))
 	}
 
-	if config.Token.Driver != "redis" && config.Token.Driver != "database" {
-		add(fmt.Errorf("token.driver 仅支持 redis|database，当前为 %q", config.Token.Driver))
+	if cfg.Token.Driver != "redis" && cfg.Token.Driver != "database" {
+		add(fmt.Errorf("token.driver 仅支持 redis|database，当前为 %q", cfg.Token.Driver))
 	}
-	if config.Token.Driver == "redis" {
-		add(validateRedisConfig("token.redis", config.Token.Redis))
+	if cfg.Token.Driver == "redis" {
+		add(validateRedisConfig("token.redis", cfg.Token.Redis))
+	}
+	if cfg.Token.Expire.Admin <= 0 {
+		add(fmt.Errorf("token.expire.admin 必须大于 0"))
+	}
+	if cfg.Token.Expire.AdminRemember <= 0 {
+		add(fmt.Errorf("token.expire.admin_remember 必须大于 0"))
 	}
 
-	if config.Queue.Retry < 0 {
+	if cfg.Captcha.Expire <= 0 {
+		add(fmt.Errorf("captcha.expire 必须大于 0"))
+	}
+
+	if cfg.Throttle.Enabled && cfg.Throttle.ExpirationTTL <= 0 {
+		add(fmt.Errorf("throttle.expiration_ttl 启用节流时必须大于 0"))
+	}
+
+	if cfg.Queue.Retry < 0 {
 		add(fmt.Errorf("queue.retry 不能为负数"))
 	}
-	if config.Queue.Worker.Concurrency < 0 {
+	if cfg.Queue.Worker.Concurrency < 0 {
 		add(fmt.Errorf("queue.worker.concurrency 不能为负数"))
 	}
-	for name, weight := range config.Queue.Worker.Queues {
+	if cfg.Queue.Worker.ShutdownTimeout < 0 {
+		add(fmt.Errorf("queue.worker.shutdown_timeout 不能为负数"))
+	}
+	for name, weight := range cfg.Queue.Worker.Queues {
 		if strings.TrimSpace(name) == "" {
 			add(fmt.Errorf("queue.worker.queues 存在空队列名"))
 		}
@@ -330,12 +369,11 @@ func validateLoadedConfig() error {
 			add(fmt.Errorf("queue.worker.queues[%q] 权重必须大于 0", name))
 		}
 	}
-	if config.Queue.Worker.Enabled {
-		add(validateRedisConfig("queue.redis", config.Queue.Redis))
-	}
+	// 无论 worker 是否内嵌，入队客户端、asynqmon 与独立 worker 均依赖 queue.redis
+	add(validateRedisConfig("queue.redis", cfg.Queue.Redis))
 
-	if config.Cron.Timeout < 0 {
-		add(fmt.Errorf("cron.timeout 不能为负数"))
+	if cfg.Cron.Timeout < 0 || cfg.Cron.Timeout > math.MaxInt32 {
+		add(fmt.Errorf("cron.timeout 必须在 0-%d 之间", math.MaxInt32))
 	}
 
 	return errors.Join(errs...)
@@ -384,15 +422,23 @@ func GetSection[T any](key string) *T {
 func Get() Config {
 	mu.RLock()
 	defer mu.RUnlock()
-	return *config
+	cp := *config
+	if cp.Queue.Worker.Queues != nil {
+		cp.Queue.Worker.Queues = maps.Clone(cp.Queue.Worker.Queues)
+	}
+	return cp
 }
 
 // 获取 Viper 全局单例
 func Viper() *viper.Viper {
+	mu.RLock()
+	defer mu.RUnlock()
 	return vip
 }
 
 // 是否已经初始化
 func Initialized() bool {
+	mu.RLock()
+	defer mu.RUnlock()
 	return vip != nil
 }

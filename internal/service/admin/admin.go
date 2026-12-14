@@ -51,7 +51,7 @@ const (
 // Login 管理员登录
 func (s *AdminService) Login(ctx context.Context, req *dto.LoginRequest, clientIP string) (*dto.LoginResponse, error) {
 	if config.Get().Captcha.Switches.AdminLogin {
-		if ok, err := captcha.Check(req.Captcha, true); !ok {
+		if ok, err := captcha.Check(ctx, req.Captcha, true); !ok {
 			return nil, fmt.Errorf("验证码错误：%w", err)
 		}
 	}

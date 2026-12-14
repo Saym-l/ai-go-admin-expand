@@ -25,8 +25,8 @@ RUN apk add --no-cache ca-certificates \
 COPY --from=app-builder /out/aigo /app/aigo
 USER aigo
 EXPOSE 8080
-# 首次启动自动应用全部迁移（建表 + 种子数据），随后启动 API 服务
-CMD ["sh", "-c", "./aigo migrate up && ./aigo serve"]
+# 首次启动自动应用全部迁移（建表 + 种子数据），随后用 exec 替换 sh 让主进程直接接收 SIGTERM
+CMD ["sh", "-c", "./aigo migrate up && exec ./aigo serve"]
 
 # ---------- web 运行时（nginx 服务前端产物 + 反代 API） ----------
 FROM nginx:1.31-alpine AS web

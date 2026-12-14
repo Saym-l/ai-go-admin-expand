@@ -36,8 +36,9 @@ var (
 	uppercasePool []rune
 	icons         []iconMeta
 	fontOnce      sync.Once
-	fontFace      font.Face
+	parsedFont    *opentype.Font
 	fontErr       error
+	fontFacePool  sync.Pool
 )
 
 // bootstrap 引导初始化，首次调用时加载图标与中文字符池
@@ -134,7 +135,7 @@ type iconMeta struct {
 // ==================== 公开方法 ====================
 
 // Create 创建点选验证码
-func Create() (*Result, error) {
+func Create(ctx context.Context) (*Result, error) {
 	bootstrap()
 
 	entries, err := fs.ReadDir(assets.FS, captchaCfg.BackgroundDir)
@@ -196,8 +197,13 @@ func Create() (*Result, error) {
 	}
 	key := uuid.New().String()
 
+	expireSec := captchaCfg.Expire
+	if expireSec <= 0 {
+		expireSec = 180
+	}
+
 	// 验证码存缓存，TTL 到期自动失效，无需过期清理
-	if err := cache.Set(context.Background(), "captcha:"+key, record, time.Duration(captchaCfg.Expire)*time.Second); err != nil {
+	if err := cache.Set(ctx, "captcha:"+key, record, time.Duration(expireSec)*time.Second); err != nil {
 		return nil, fmt.Errorf("store captcha: %w", err)
 	}
 
@@ -212,8 +218,10 @@ func Create() (*Result, error) {
 
 // Check 检查点选验证码，deleteOnSuccess 控制验证成功后是否使验证码失效
 // 验证失败验证码数据直接删除，即只有一次验证失败的机会（前台应在验证失败时自动刷新验证码）
-func Check(req Request, deleteOnSuccess bool) (bool, error) {
-	ctx := context.Background()
+func Check(ctx context.Context, req Request, deleteOnSuccess bool) (bool, error) {
+	if strings.TrimSpace(req.Key) == "" {
+		return false, fmt.Errorf("验证码不存在或已过期")
+	}
 	cacheKey := "captcha:" + req.Key
 
 	// 消费模式下取出即删除（一次性消费语义），并发重复校验仅第一路命中，其余视为已消费；
@@ -378,10 +386,11 @@ func drawElement(bg *image.RGBA, elem captchaElement, bgW, bgH int, placed []ima
 }
 
 func drawText(bg *image.RGBA, elem captchaElement, bgW, bgH int, placed []image.Rectangle) (elementInfo, image.Rectangle, error) {
-	face, err := getFontFace()
+	face, err := acquireFontFace()
 	if err != nil {
 		return elementInfo{}, image.Rectangle{}, err
 	}
+	defer fontFacePool.Put(face)
 
 	bounds, _ := font.BoundString(face, elem.Value)
 	tw := (bounds.Max.X - bounds.Min.X).Ceil()
@@ -492,25 +501,30 @@ func hasCollision(placed []image.Rectangle, r image.Rectangle, padding int) bool
 	return slices.ContainsFunc(placed, padded.Overlaps)
 }
 
-func getFontFace() (font.Face, error) {
+// acquireFontFace 从对象池借出独立的 font.Face（opentype.Face 内部 sfnt.Buffer 非并发安全，不可共享）
+func acquireFontFace() (font.Face, error) {
 	fontOnce.Do(func() {
 		fontData, err := assets.FS.ReadFile(captchaCfg.FontPath)
 		if err != nil {
 			fontErr = fmt.Errorf("read font: %w", err)
 			return
 		}
-		f, err := opentype.Parse(fontData)
-		if err != nil {
-			fontErr = fmt.Errorf("parse font: %w", err)
-			return
+		parsedFont, fontErr = opentype.Parse(fontData)
+		if fontErr != nil {
+			fontErr = fmt.Errorf("parse font: %w", fontErr)
 		}
-		fontFace, fontErr = opentype.NewFace(f, &opentype.FaceOptions{
-			Size:    28,
-			DPI:     72,
-			Hinting: font.HintingFull,
-		})
 	})
-	return fontFace, fontErr
+	if fontErr != nil {
+		return nil, fontErr
+	}
+	if cached := fontFacePool.Get(); cached != nil {
+		return cached.(font.Face), nil
+	}
+	return opentype.NewFace(parsedFont, &opentype.FaceOptions{
+		Size:    28,
+		DPI:     72,
+		Hinting: font.HintingFull,
+	})
 }
 
 func findElement(elements []elementInfo, value string) *elementInfo {

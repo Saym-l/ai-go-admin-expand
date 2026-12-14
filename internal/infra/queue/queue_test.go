@@ -11,8 +11,20 @@ import (
 	"github.com/hibiken/asynq"
 )
 
+func unregisterForTest(t *testing.T, kinds ...string) {
+	t.Helper()
+	t.Cleanup(func() {
+		registryMu.Lock()
+		for _, k := range kinds {
+			delete(registry, k)
+		}
+		registryMu.Unlock()
+	})
+}
+
 func TestRegisterPanicsOnDuplicate(t *testing.T) {
 	kind := "test:dup"
+	unregisterForTest(t, kind)
 	Register(kind, func(ctx context.Context, p struct{}) error { return nil })
 
 	defer func() {
@@ -26,10 +38,10 @@ func TestRegisterPanicsOnDuplicate(t *testing.T) {
 func TestRegisterPanicsOnEmptyKind(t *testing.T) {
 	defer func() {
 		if r := recover(); r == nil {
-			t.Fatal("空 kind 未 panic")
+			t.Fatal("空白 kind 未 panic")
 		}
 	}()
-	Register("", func(ctx context.Context, p struct{}) error { return nil })
+	Register("   ", func(ctx context.Context, p struct{}) error { return nil })
 }
 
 func TestRegisterPanicsOnNilHandler(t *testing.T) {
@@ -44,6 +56,7 @@ func TestRegisterPanicsOnNilHandler(t *testing.T) {
 
 func TestInvalidPayloadSkipsRetry(t *testing.T) {
 	kind := "test:invalid-payload"
+	unregisterForTest(t, kind)
 	Register(kind, func(ctx context.Context, p echoPayload) error { return nil })
 
 	registryMu.RLock()
@@ -58,6 +71,37 @@ func TestInvalidPayloadSkipsRetry(t *testing.T) {
 	}
 }
 
+func TestZeroJobRejectsEnqueue(t *testing.T) {
+	var zero Job[echoPayload]
+	if _, err := zero.Enqueue(context.Background(), echoPayload{}); err == nil {
+		t.Fatal("零值 Job 调用 Enqueue 应报错")
+	}
+}
+
+func TestStartWorkerFailsCleanlyOnBadRedis(t *testing.T) {
+	svc := &Service{
+		opt: asynq.RedisClientOpt{Addr: "127.0.0.1:1"},
+	}
+	if err := svc.StartWorker(); err == nil {
+		svc.Shutdown()
+		t.Fatal("连接不可达 Redis 时 StartWorker 应失败")
+	}
+	if svc.started || svc.server != nil {
+		t.Fatal("StartWorker 失败后不应残留 started 状态或 server 实例")
+	}
+}
+
+func TestCloseClientRejectsNewClient(t *testing.T) {
+	mr := miniredis.RunT(t)
+	svc := &Service{
+		opt: asynq.RedisClientOpt{Addr: mr.Addr()},
+	}
+	svc.CloseClient()
+	if _, err := svc.enqueueClient(); !errors.Is(err, ErrClientClosed) {
+		t.Fatalf("CloseClient 后应返回 ErrClientClosed，实际 = %v", err)
+	}
+}
+
 type echoPayload struct {
 	Msg string `json:"msg"`
 	N   int    `json:"n"`
@@ -68,6 +112,7 @@ type echoPayload struct {
 func TestEndToEnd(t *testing.T) {
 	mr := miniredis.RunT(t)
 
+	unregisterForTest(t, "test:echo", "test:fail")
 	received := make(chan echoPayload, 1)
 	echoJob := Register("test:echo", func(ctx context.Context, p echoPayload) error {
 		received <- p
@@ -87,12 +132,22 @@ func TestEndToEnd(t *testing.T) {
 	})
 
 	m := Manager()
+	m.mu.Lock()
+	origOpt := m.opt
 	m.opt = asynq.RedisClientOpt{Addr: mr.Addr()}
+	m.clientClosed = false
+	m.mu.Unlock()
+	t.Cleanup(func() {
+		m.Shutdown()
+		m.mu.Lock()
+		m.opt = origOpt
+		m.clientClosed = false
+		m.mu.Unlock()
+	})
 
 	if err := m.StartWorker(); err != nil {
 		t.Fatalf("启动 worker: %v", err)
 	}
-	defer m.Shutdown()
 
 	// ---- 正路径：入队 → 消费 → payload 正确 ----
 	info, err := echoJob.Enqueue(context.Background(), echoPayload{Msg: "hello", N: 42})

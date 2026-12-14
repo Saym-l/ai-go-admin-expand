@@ -10,6 +10,7 @@ import (
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
+	"gorm.io/plugin/dbresolver"
 )
 
 // CrontabRepository 定时任务仓储，嵌入通用仓储并扩展任务专属查询
@@ -36,9 +37,29 @@ func (r *CrontabRepository) FindByID(ctx context.Context, id uint) (*model.Cront
 	return &record, nil
 }
 
-// ListEnabled 查询全部启用状态的任务
+// FindByIDWrite 强制走主库按 ID 查询任务（写后读等强一致场景使用，规避读写分离延迟）
+func (r *CrontabRepository) FindByIDWrite(ctx context.Context, id uint) (*model.Crontab, error) {
+	record, err := gorm.G[model.Crontab](r.DB(), dbresolver.Write).Where("id = ?", id).First(ctx)
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return &record, nil
+}
+
+// FindByIDs 批量按 ID 查询任务
+func (r *CrontabRepository) FindByIDs(ctx context.Context, ids []uint) ([]model.Crontab, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	return gorm.G[model.Crontab](r.DB(), dbresolver.Write).Where("id IN ?", ids).Find(ctx)
+}
+
+// ListEnabled 走主库查询全部启用状态的任务（调度器启动与重同步需强一致读取）
 func (r *CrontabRepository) ListEnabled(ctx context.Context) ([]model.Crontab, error) {
-	return gorm.G[model.Crontab](r.DB()).Where("status = ?", "enable").Find(ctx)
+	return gorm.G[model.Crontab](r.DB(), dbresolver.Write).Where("status = ?", "enable").Find(ctx)
 }
 
 // UpdateLastRunAt 更新任务上次执行时间
@@ -69,9 +90,9 @@ func (r *CrontabRepository) UpsertCodeJob(ctx context.Context, job *model.Cronta
 	}).Create(ctx, job)
 }
 
-// ListBySource 查询指定来源的全部任务
+// ListBySource 走主库查询指定来源的全部任务（启动同步需紧跟 upsert 强一致读取）
 func (r *CrontabRepository) ListBySource(ctx context.Context, source string) ([]model.Crontab, error) {
-	return gorm.G[model.Crontab](r.DB()).Where("source = ?", source).Find(ctx)
+	return gorm.G[model.Crontab](r.DB(), dbresolver.Write).Where("source = ?", source).Find(ctx)
 }
 
 // DisableByIDs 批量将任务置为禁用状态

@@ -2,20 +2,19 @@ package task
 
 import (
 	"context"
+	"math"
 	"sync"
 	"testing"
 	"time"
 	"unicode/utf8"
 
-	"github.com/ai-go-hub/ai-go-admin/internal/infra/config"
 	"github.com/ai-go-hub/ai-go-admin/internal/model"
-	"github.com/robfig/cron/v3"
 )
 
 func newTestScheduler() *Scheduler {
 	execCtx, execCancel := context.WithCancel(context.Background())
 	return &Scheduler{
-		cron:       cron.New(cron.WithParser(parser), cron.WithChain(cron.Recover(cron.DefaultLogger))),
+		cron:       newCronWithLocation(time.Local),
 		entries:    make(map[uint]entryInfo),
 		stopCh:     make(chan struct{}),
 		stopDone:   make(chan struct{}),
@@ -70,27 +69,71 @@ func TestSyncTaskInvalidExprKeepsExisting(t *testing.T) {
 	}
 }
 
-// TestStopRejectsNewExecution 校验停止流程后不再登记新执行，停止动作本身可正常收敛
+// TestStopRejectsNewExecution 校验停止流程后不再登记新执行，且 SyncTask 不再注册条目
 func TestStopRejectsNewExecution(t *testing.T) {
 	s := newTestScheduler()
 	s.Stop(20 * time.Millisecond)
 	if s.beginExecution() {
 		t.Fatal("调度器停止后不应再登记新执行")
 	}
+	if err := s.SyncTask(&model.Crontab{ID: 99, Status: "enable", CronExpr: "@every 1h"}); err != nil {
+		t.Fatalf("停止后 SyncTask 不应报错: %v", err)
+	}
+	if len(s.entries) != 0 {
+		t.Fatal("停止后 SyncTask 不应注册新条目")
+	}
 }
 
-// TestEffectiveTimeout 校验单任务超时覆盖与全局默认值
-func TestEffectiveTimeout(t *testing.T) {
-	if err := config.Init(); err != nil {
-		t.Fatalf("初始化配置: %v", err)
-	}
+// TestStopRespectsTimeoutBudget 校验存在忽略取消的卡死任务时，Stop 总耗时严格受 timeout 约束
+func TestStopRespectsTimeoutBudget(t *testing.T) {
 	s := newTestScheduler()
+	release := make(chan struct{})
+	defer close(release)
 
-	if got := s.effectiveTimeout(&model.Crontab{Timeout: 7}); got != 7*time.Second {
+	if !s.beginExecution() {
+		t.Fatal("应成功登记执行")
+	}
+	go func() {
+		defer s.execWg.Done()
+		<-release
+	}()
+
+	start := time.Now()
+	s.Stop(150 * time.Millisecond)
+	elapsed := time.Since(start)
+	if elapsed > 400*time.Millisecond {
+		t.Fatalf("Stop(150ms) 总耗时 %s 超出预算", elapsed)
+	}
+}
+
+// TestEffectiveTimeout 校验单任务超时覆盖、全局默认值及上限保护（不依赖宿主机 .env.yaml）
+func TestEffectiveTimeout(t *testing.T) {
+	if got := computeEffectiveTimeout(7, 1800); got != 7*time.Second {
 		t.Fatalf("任务覆盖超时 = %s, 期望 7s", got)
 	}
-	if got := s.effectiveTimeout(&model.Crontab{}); got != 30*time.Minute {
+	if got := computeEffectiveTimeout(0, 1800); got != 30*time.Minute {
 		t.Fatalf("全局默认超时 = %s, 期望 30m", got)
+	}
+	if got := computeEffectiveTimeout(0, 0); got != 0 {
+		t.Fatalf("均未配置超时 = %s, 期望 0", got)
+	}
+	if got := computeEffectiveTimeout(math.MaxInt32+100, 1800); got != time.Duration(math.MaxInt32)*time.Second {
+		t.Fatalf("超上限超时 = %s, 期望夹紧至 MaxInt32 秒", got)
+	}
+}
+
+// TestAdvisoryLockKey 校验常规 ID 零碰撞与超大 uint64 ID 安全映射为 int64
+func TestAdvisoryLockKey(t *testing.T) {
+	k1 := advisoryLockKey(1)
+	k2 := advisoryLockKey(2)
+	if k1 == k2 {
+		t.Fatal("不同任务 ID 不应产生相同锁键")
+	}
+
+	large1 := advisoryLockKey(uint(math.MaxUint32) + 1)
+	large2 := advisoryLockKey(uint(math.MaxUint32) + 2)
+	if large1 == large2 || large1 == k1 {
+		t.Fatalf("大 ID 锁键碰撞: large1=%d large2=%d k1=%d", large1, large2, k1)
 	}
 }
 

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/ai-go-hub/ai-go-admin/internal/dto"
+	"github.com/ai-go-hub/ai-go-admin/internal/infra/config"
 	"github.com/ai-go-hub/ai-go-admin/internal/infra/token"
 	"github.com/ai-go-hub/ai-go-admin/internal/kit/httpx"
 	"github.com/ai-go-hub/ai-go-admin/internal/repository"
@@ -18,7 +19,34 @@ import (
 const (
 	// 上下文中存储管理员会话信息的键
 	CtxAdminKey = "admin"
+	// QueueMonCookieName 队列监控专用 HttpOnly 会话 Cookie 名
+	QueueMonCookieName = "aigo_queue_sess"
 )
+
+// IsHTTPSRequest 判断当前请求是否经 HTTPS（含常见反代头）到达
+func IsHTTPSRequest(c *gin.Context) bool {
+	if c.Request.TLS != nil {
+		return true
+	}
+	return strings.EqualFold(strings.TrimSpace(c.GetHeader("X-Forwarded-Proto")), "https")
+}
+
+// ClearQueueMonCookie 下发过期指令清除浏览器端队列监控 Cookie
+func ClearQueueMonCookie(c *gin.Context) {
+	basePath := "/admin"
+	if config.Initialized() {
+		basePath = strings.TrimRight(config.Get().Server.AdminBaseRoutePath, "/")
+	}
+	http.SetCookie(c.Writer, &http.Cookie{
+		Name:     QueueMonCookieName,
+		Value:    "",
+		Path:     basePath + "/queue/mon",
+		MaxAge:   -1,
+		HttpOnly: true,
+		Secure:   IsHTTPSRequest(c),
+		SameSite: http.SameSiteStrictMode,
+	})
+}
 
 // 标识常量
 const (
@@ -87,9 +115,9 @@ func extractAdmin(c *gin.Context) (*dto.AdminSession, string) {
 
 // ValidateAdminToken 校验令牌字符串并构建管理员会话，返回 (会话信息, 错误消息)
 func ValidateAdminToken(c *gin.Context, tokenStr string) (*dto.AdminSession, string) {
-	// 校验令牌
+	// 校验令牌（与 token.Service.Check 保持同一边界：now >= ExpiredAt 即过期）
 	tk, err := token.Manager().Get(c.Request.Context(), tokenStr)
-	if err != nil || tk == nil || time.Now().After(tk.ExpiredAt) {
+	if err != nil || tk == nil || !time.Now().Before(tk.ExpiredAt) {
 		return nil, "身份认证令牌失效，请重新登录"
 	}
 

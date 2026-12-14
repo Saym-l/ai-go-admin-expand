@@ -12,6 +12,7 @@ import (
 // TestServiceKeyPrefix 校验 Service 读写时自动拼接 key 前缀
 func TestServiceKeyPrefix(t *testing.T) {
 	mem := driver.NewMemory(time.Minute, 0)
+	t.Cleanup(func() { _ = mem.Close() })
 	svc := NewService(mem, "test:")
 	ctx := context.Background()
 
@@ -100,5 +101,17 @@ func TestGenericDelete(t *testing.T) {
 	}
 	if _, ok, _ := Get[string](ctx, "test:del"); ok {
 		t.Fatal("删除后读取应未命中")
+	}
+}
+
+// TestClosedDriverReturnsErrClosed 校验关闭后兜底驱动行为安全无泄漏
+func TestClosedDriverReturnsErrClosed(t *testing.T) {
+	svc := NewService(closedDriver{}, "test:")
+	ctx := context.Background()
+	if err := svc.Set(ctx, "k", []byte("v"), time.Second); err != ErrClosed {
+		t.Fatalf("Set err = %v, 期望 ErrClosed", err)
+	}
+	if _, _, err := svc.Get(ctx, "k"); err != ErrClosed {
+		t.Fatalf("Get err = %v, 期望 ErrClosed", err)
 	}
 }

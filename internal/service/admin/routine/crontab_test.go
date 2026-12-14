@@ -2,6 +2,7 @@ package routine
 
 import (
 	"context"
+	"math"
 	"strings"
 	"testing"
 
@@ -35,7 +36,8 @@ func TestValidateModelRejectsInvalidDefinition(t *testing.T) {
 		{"empty handler", func(m *model.Crontab) { m.Handler = "" }, "任务处理器不能为空"},
 		{"empty cron", func(m *model.Crontab) { m.CronExpr = "" }, "cron 表达式不能为空"},
 		{"invalid status", func(m *model.Crontab) { m.Status = "bad" }, "任务状态仅支持"},
-		{"negative timeout", func(m *model.Crontab) { m.Timeout = -1 }, "不能为负数"},
+		{"negative timeout", func(m *model.Crontab) { m.Timeout = -1 }, "必须在 0-"},
+		{"overflow timeout", func(m *model.Crontab) { m.Timeout = math.MaxInt32 + 1 }, "必须在 0-"},
 		{"array params", func(m *model.Crontab) { m.Params = &arrayParams }, "JSON 对象"},
 	}
 	for _, tt := range tests {
@@ -64,5 +66,24 @@ func TestApplyCrontabPatchParamsPointer(t *testing.T) {
 	}
 	if row.Timeout != 120 || row.Status != "disable" {
 		t.Fatalf("合并结果 timeout/status = %d/%s", row.Timeout, row.Status)
+	}
+}
+
+// TestNormalizeCrontabModel 校验首尾空白裁剪与纯空白 params 归一为 nil
+func TestNormalizeCrontabModel(t *testing.T) {
+	blank := "   \n\t "
+	m := model.Crontab{
+		Name:     " token_clean ",
+		Title:    " 标题 ",
+		Handler:  " test_crontab_handler ",
+		CronExpr: " 0 3 * * * ",
+		Params:   &blank,
+	}
+	normalizeCrontabModel(&m)
+	if m.Name != "token_clean" || m.Title != "标题" || m.Handler != "test_crontab_handler" || m.CronExpr != "0 3 * * *" {
+		t.Fatalf("字段未裁剪空白: %+v", m)
+	}
+	if m.Params != nil {
+		t.Fatalf("纯空白 params 应归一为 nil，实际 = %q", *m.Params)
 	}
 }

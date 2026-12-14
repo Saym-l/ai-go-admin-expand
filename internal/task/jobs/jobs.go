@@ -4,6 +4,7 @@ package jobs
 import (
 	"context"
 	"fmt"
+	"math"
 	"time"
 
 	"github.com/ai-go-hub/ai-go-admin/internal/infra/token"
@@ -36,11 +37,12 @@ func tokenClean(ctx context.Context, _ map[string]any) error {
 
 // crontabLogClean 清理 keep_days 天前的任务执行日志，keep_days 缺省为 30
 func crontabLogClean(ctx context.Context, params map[string]any) error {
+	const maxKeepDays = 36500 // 约 100 年，防止极大数值导致 AddDate 溢出误删全部日志
 	keepDays := 30
 	if v, ok := params["keep_days"]; ok {
 		days, ok := v.(float64)
-		if !ok || days < 1 {
-			return fmt.Errorf("任务参数 keep_days 应为不小于 1 的数字")
+		if !ok || math.IsNaN(days) || math.IsInf(days, 0) || days != math.Trunc(days) || days < 1 || days > maxKeepDays {
+			return fmt.Errorf("任务参数 keep_days 应为 1-%d 之间的整数", maxKeepDays)
 		}
 		keepDays = int(days)
 	}

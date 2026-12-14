@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"math"
 	"sort"
 	"strconv"
 	"strings"
@@ -31,8 +32,9 @@ func NewCrontabService(repo *repoCrontab.CrontabRepository) *CrontabService {
 	}
 }
 
-// Create 覆写通用创建方法：先校验任务配置，入库后热注册到调度器
+// Create 覆写通用创建方法：先规范化并校验任务配置，入库后热注册到调度器
 func (s *CrontabService) Create(ctx context.Context, tri *bindx.Tri[model.Crontab], opts service.Options) error {
+	normalizeCrontabModel(&tri.Model)
 	if task.IsCodeJob(tri.Model.Name) {
 		return fmt.Errorf("任务标识 %q 为代码定义任务，请在代码中维护", tri.Model.Name)
 	}
@@ -57,7 +59,7 @@ func (s *CrontabService) Update(ctx context.Context, tri *bindx.Tri[model.Cronta
 	// 任务来源不允许通过接口变更
 	delete(tri.Map, "source")
 
-	row, err := s.repo.FindByID(ctx, uint(id))
+	row, err := s.repo.FindByIDWrite(ctx, uint(id))
 	if err != nil {
 		return err
 	}
@@ -65,19 +67,25 @@ func (s *CrontabService) Update(ctx context.Context, tri *bindx.Tri[model.Cronta
 		return fmt.Errorf("任务不存在")
 	}
 	if row.Source == "code" {
-		// 代码定义任务仅启停状态与超时时间可在后台维护，定义字段静默剔除：
-		// 前端开关切换时整行提交（含定义字段原值），剔除后语义等价于仅更新 status/timeout；
-		// 即便被恶意篡改定义字段也不会生效——每次启动 upsert 本就以其代码为准覆盖
-		for _, field := range []string{"name", "title", "handler", "cron_expr", "params", "remark"} {
-			delete(tri.Map, field)
+		// 代码定义任务仅启停状态与超时时间可在后台维护，使用严格白名单过滤，
+		// 避免残留 id/created_at 等只读字段破坏空更新短路或未来新增字段被篡改
+		allowed := make(map[string]any, 2)
+		for _, field := range []string{"status", "timeout"} {
+			if v, ok := tri.Map[field]; ok {
+				allowed[field] = v
+			}
 		}
+		tri.Map = allowed
 		if len(tri.Map) == 0 {
 			return nil
 		}
-	} else if v, ok := tri.Map["name"]; ok {
-		// 手动任务禁止改名为代码定义任务标识，避免启动 upsert 将其接管
-		if name := patchString(v); task.IsCodeJob(name) {
-			return fmt.Errorf("任务标识 %q 为代码定义任务，请在代码中维护", name)
+	} else {
+		normalizeCrontabPatch(tri.Map)
+		if v, ok := tri.Map["name"]; ok {
+			// 手动任务禁止改名为代码定义任务标识，避免启动 upsert 将其接管
+			if name := patchString(v); task.IsCodeJob(name) {
+				return fmt.Errorf("任务标识 %q 为代码定义任务，请在代码中维护", name)
+			}
 		}
 	}
 
@@ -85,6 +93,7 @@ func (s *CrontabService) Update(ctx context.Context, tri *bindx.Tri[model.Cronta
 	// 这样也能区分“字段未传”和“字段被显式置空”，空字符串不会再被误认为未传而跳过必填校验
 	merged := *row
 	applyCrontabPatch(&merged, tri.Map)
+	normalizeCrontabModel(&merged)
 	if err := s.validateModel(ctx, &merged, uint(id)); err != nil {
 		return err
 	}
@@ -93,8 +102,8 @@ func (s *CrontabService) Update(ctx context.Context, tri *bindx.Tri[model.Cronta
 		return err
 	}
 
-	// 更新为局部字段（map 所见即所得），需回读完整记录后再同步调度器
-	latest, err := s.repo.FindByID(ctx, uint(id))
+	// 写后强一致读取主库，避免读写分离复制延迟把旧配置刷回调度器
+	latest, err := s.repo.FindByIDWrite(ctx, uint(id))
 	if err != nil {
 		return err
 	}
@@ -104,19 +113,27 @@ func (s *CrontabService) Update(ctx context.Context, tri *bindx.Tri[model.Cronta
 	return task.Manager().SyncTask(latest)
 }
 
-// Delete 覆写通用删除方法：删除记录后移除调度条目并联动清理执行日志
+// Delete 覆写通用删除方法：删除记录后移除调度条目并联动分批清理执行日志
 func (s *CrontabService) Delete(ctx context.Context, opts service.Options) error {
-	// 代码定义任务禁止在后台删除（删除后下次启动 upsert 会复活且日志关联断裂），请在代码中移除定义
+	ids := make([]uint, 0, len(opts.PrimaryKeyValues))
 	for _, pk := range opts.PrimaryKeyValues {
-		id, err := strconv.ParseUint(pk, 10, 64)
-		if err != nil {
-			continue
+		id, err := strconv.ParseUint(strings.TrimSpace(pk), 10, 64)
+		if err != nil || id == 0 {
+			return fmt.Errorf("主键格式错误: %q", pk)
 		}
-		row, err := s.repo.FindByID(ctx, uint(id))
-		if err != nil {
-			return err
-		}
-		if row != nil && row.Source == "code" {
+		ids = append(ids, uint(id))
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+
+	// 批量查询，消除 N+1；仅禁止删除仍在当前代码注册表中的 code 任务，已从代码移除的孤儿任务允许删除
+	rows, err := s.repo.FindByIDs(ctx, ids)
+	if err != nil {
+		return err
+	}
+	for _, row := range rows {
+		if row.Source == "code" && task.IsCodeJob(row.Name) {
 			return fmt.Errorf("任务 %q 为代码定义任务，不允许在后台删除，请在代码中移除定义", row.Name)
 		}
 	}
@@ -125,16 +142,12 @@ func (s *CrontabService) Delete(ctx context.Context, opts service.Options) error
 		return err
 	}
 
+	for _, id := range ids {
+		task.Manager().RemoveEntry(id)
+	}
 	logRepo := repoCrontab.NewCrontabLogRepository()
-	for _, pk := range opts.PrimaryKeyValues {
-		id, err := strconv.ParseUint(pk, 10, 64)
-		if err != nil {
-			continue
-		}
-		task.Manager().RemoveEntry(uint(id))
-		if err := logRepo.DeleteByCrontabID(ctx, uint(id)); err != nil {
-			log.Printf("[task] 删除任务 %d 执行日志失败: %v", id, err)
-		}
+	if err := logRepo.DeleteByCrontabIDs(ctx, ids); err != nil {
+		log.Printf("[task] 删除任务 %v 执行日志失败: %v", ids, err)
 	}
 	return nil
 }
@@ -197,8 +210,8 @@ func (s *CrontabService) validateModel(ctx context.Context, m *model.Crontab, ex
 	if m.Status != "enable" && m.Status != "disable" {
 		return fmt.Errorf("任务状态仅支持 enable/disable")
 	}
-	if m.Timeout < 0 {
-		return fmt.Errorf("执行超时时间不能为负数")
+	if m.Timeout < 0 || m.Timeout > math.MaxInt32 {
+		return fmt.Errorf("执行超时时间必须在 0-%d 秒之间", math.MaxInt32)
 	}
 	if m.Remark != nil && utf8.RuneCountInString(*m.Remark) > 255 {
 		return fmt.Errorf("备注长度不能超过 255 个字符")
@@ -221,6 +234,40 @@ func (s *CrontabService) validateModel(ctx context.Context, m *model.Crontab, ex
 		return fmt.Errorf("任务标识 %q 已存在", m.Name)
 	}
 	return nil
+}
+
+// normalizeCrontabModel 规范化定时任务模型字符串字段（去除首尾空白、纯空白 params 归一为 nil）
+func normalizeCrontabModel(m *model.Crontab) {
+	m.Name = strings.TrimSpace(m.Name)
+	m.Title = strings.TrimSpace(m.Title)
+	m.Handler = strings.TrimSpace(m.Handler)
+	m.CronExpr = strings.TrimSpace(m.CronExpr)
+	if m.Params != nil {
+		trimmed := strings.TrimSpace(*m.Params)
+		if trimmed == "" {
+			m.Params = nil
+		} else {
+			m.Params = &trimmed
+		}
+	}
+}
+
+// normalizeCrontabPatch 规范化局部更新 map 中的字符串字段
+func normalizeCrontabPatch(patch map[string]any) {
+	for _, key := range []string{"name", "title", "handler", "cron_expr"} {
+		if v, ok := patch[key]; ok {
+			patch[key] = strings.TrimSpace(patchString(v))
+		}
+	}
+	if v, ok := patch["params"]; ok {
+		ptr := patchStringPtr(v)
+		if ptr == nil || strings.TrimSpace(*ptr) == "" {
+			patch["params"] = (*string)(nil)
+		} else {
+			trimmed := strings.TrimSpace(*ptr)
+			patch["params"] = &trimmed
+		}
+	}
 }
 
 // applyCrontabPatch 将 bindx 的类型化更新 map 合并到完整模型上

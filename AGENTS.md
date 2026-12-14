@@ -63,11 +63,7 @@
 
 ### 缓存（Cache）
 
-`internal/infra/cache/cache.go` 定义 `Driver` 接口（`Get`/`Set`/`Delete`/`GetDelete`，字节级）与全局单例 `Manager()`（`sync.Once` 懒初始化，依据 `cache.driver` 配置选驱动：`memory` 进程内存（仅单实例）/ `redis`（需 Redis 6.2+，`GetDelete` 依赖 GETDEL））。key 由 Service 层自动拼接 `cache.prefix` 前缀。业务侧优先使用包级泛型函数 `cache.Get[T](ctx, key)` / `cache.Set[T](ctx, key, val, ttl)` / `cache.GetDelete[T]` / `cache.Delete`（内部 JSON 序列化，`ttl<=0` 永不过期）；`GetDelete` 为一次性消费语义（原子取删，并发仅一路命中，验证码消费即用此）。验证码数据存于缓存（键 `captcha:{uuid}`，TTL 自动过期），不再入库。
-
-### 缓存
-
-`internal/infra/cache/` 提供字节级 `Driver` 接口 + `Manager()` 单例（按 `cache.driver` 配置选驱动），驱动实现位于 `driver/`（`memory` 自研内存驱动定期清理过期键并支持 `cache.memory.max_entries` LRU 容量上限（0 不限）、`redis` 基于 go-redis/v9；二者均可经 `cache.Close()` 释放资源）。**Go 方法不能带类型参数**，因此泛型包装是包级函数：`cache.Get[T](ctx, key)` / `cache.Set[T](ctx, key, val, ttl)` / `cache.Delete` / `cache.GetDelete[T]`（原子消费，用于验证码一次性语义），内部 JSON 序列化并自动加 `cache.prefix` 前缀。新增配置项在 `config/cache.yaml` 与 `Config.Cache` 同步。
+`internal/infra/cache/` 定义字节级 `Driver` 接口（`Get`/`Set`/`Delete`/`GetDelete`）与全局单例 `Manager()`（互斥锁 + 关闭状态保护，依据 `cache.driver` 配置选驱动），驱动实现位于 `driver/`：`memory` 自研进程内存驱动（仅单实例，定期清理过期键并支持 `cache.memory.max_entries` LRU 上限且淘汰前优先清扫过期条目）、`redis` 基于 go-redis/v9（需 Redis 6.2+，`GetDelete` 依赖 GETDEL，启动期 Ping 探活）；二者均可经 `cache.Close()` 优雅释放资源。**Go 方法不能带类型参数**，因此泛型包装是包级函数：`cache.Get[T](ctx, key)` / `cache.Set[T](ctx, key, val, ttl)` / `cache.Delete` / `cache.GetDelete[T]`（原子一次性消费语义，用于验证码消费），内部 JSON 序列化并自动拼接 `cache.prefix` 前缀（`ttl<=0` 永不过期）。验证码数据存于缓存（键 `captcha:{uuid}`，TTL 自动过期），不再入库。新增配置项在 `config/cache.yaml` 与 `Config.Cache` 同步。
 
 ### 定时任务
 
@@ -253,18 +249,18 @@ import RemoteSelect from '@/components/agInput/components/remoteSelect.vue'
 - Redis 连接：顶层 `redis` 段为共用配置，`cache.redis`/`queue.redis`/`token.redis` 的零值字段逐字段继承顶层（无法覆盖回零值本身），非零字段显式覆盖；支持 `username`（ACL）与 `tls_enabled`（系统 CA 校验）；键树中的零值占位字段不可删（viper 环境变量覆盖依赖键存在）
 - asynq 选项直接透出（`asynq.MaxRetry/ProcessIn/Queue/Unique` 等），默认 `MaxRetry` 取 `queue.retry` 配置、用户传入可覆盖；参数类错误用 `fmt.Errorf("...: %w", asynq.SkipRetry)` 跳过重试直入 archive
 - **职责划分**：cron（task 包）管调度时机、queue 管异步执行，asynq 自带 Scheduler 不启用避免双语义
-- 监控：asynqmon 内嵌挂载 `/admin/queue/mon/`（`internal/router/admin/queue/mon.go`），SPA 无法携带 Authorization 头，鉴权经 cookie 中转——未登录返回引导页，其脚本从同源 localStorage 读令牌写 cookie 后重载；仅登录级鉴权（子路径动态无法映射固定权限节点），入口可见性由菜单权限控制
+- 监控：asynqmon 内嵌挂载 `/admin/queue/mon/`（`internal/router/admin/queue/mon.go`），SPA 无法携带 Authorization 头，鉴权经 `POST /admin/queue/mon-session` 签发专用短期 `HttpOnly + SameSite=Strict` Cookie（HTTPS 下自动 `Secure`，存 `cache` 并联动主登录令牌状态），`cookieAuth` 同时强制校验 `queue-mon` RBAC 权限与写操作同源 CSRF；引导页仅用于调用 `/mon-session` 换取 Cookie 后重载，主登录令牌不入 Cookie
 - asynqmon v0.7.2 与 asynq v0.26 编译与运行时数据均兼容（已实测）；asynq 部分 Lua 脚本不兼容 Redis Cluster
 - **界面汉化**：asynqmon 无多语言机制，`mon.go` 的 `localizeHTML` 拦截页面响应在 `</head>` 前内联注入 `zh_cn.js`（go:embed），浏览器端 MutationObserver 替换可见文本（不触碰 JS 逻辑，静态资源/API 直通）。要点：JSX 插值复合句在 DOM 中是同级多文本节点，需元素级整体匹配（译文写入首个文本节点、清空其余——**不可增删节点**，否则破坏 React 节点引用）；词条（exact）与参数化规则（regex）按 asynqmon v0.7.2 整理，升级 asynqmon 后需用浏览器逐页核对
 - vite dev server 已配 `/admin /common /static /ping` 代理（target 取 `VITE_AXIOS_BASE_URL`，shell env 优先于 .env），dev 下 iframe 内嵌页面可同源到达后端
 
 ### 令牌 Redis 驱动
 
-- `token.driver` 框架默认 `redis`（`database` 为无 Redis 极简部署的退路）；redis 驱动令牌 TTL 即剩余有效期、到期自动失效（`ClearExpired` 空操作），`aigo:token:<sha256>` 本体 + `aigo:token:idx:<type>:<uid>` 用户索引（set，TTL 只增不减，服务于按用户清理/强制下线）
+- `token.driver` 框架默认 `redis`（`database` 为无 Redis 极简部署的退路）；redis 驱动支持 `token.prefix` 独立前缀（默认 `aigo:token:`），令牌 TTL 即剩余有效期、到期自动失效（`ClearExpired` 空操作），`<prefix><sha256>` 本体 + `<prefix>idx:<type>:<uid>` 用户 ZSet 索引（单次 Lua 原子写入并自动修剪已过期成员，TTL 只增不减，服务于按用户清理/强制下线）
 - `model.Token.Token` 的 json tag 为 `-` 不参与序列化，redis 驱动 Get 时按存储键回填
 - 本地开发 Redis 来源：`docker compose up -d redis`（compose 已映射 127.0.0.1:6379，仅绑回环）
 - docker 部署配置分层：嵌入 `config/*.yaml`（框架默认）< `deploy/config.docker.yaml`（入库的容器特化结构配置，经 `CONFIG_FILE` env 加载并**替代** `.env.yaml` 层）< compose `environment`（数据库凭据等跟随 `POSTGRES_*` shell 变量插值的部署机密）。调整 docker 环境配置优先改 `deploy/config.docker.yaml`，勿加 compose env；`CONFIG_FILE` 显式指向的文件不存在时应用启动报错（fail-fast），本地开发无 CONFIG_FILE 仍读 `.env.yaml` 不受影响
 
 ### 邮件（infra/mail）
 
-- `internal/infra/mail/mail.go` 的 `Send(ctx, to, subject, body, html)`：SMTP 参数实时读数据库系统配置 `mail` 分组（后台「系统配置」页编辑），未配置返回错误
+- `internal/infra/mail/mail.go` 基于标准库 `net/smtp` + `crypto/tls`（TLS 1.2+）实现，全程响应 `ctx` 取消与读写超时；`Send` 实时读取数据库系统配置 `mail` 分组，`SendWithConfig` 供后台「发送测试邮件」复用；配置或邮箱地址非法返回 `ErrInvalidConfig`/`ErrInvalidAddress`（队列任务遇之直接 `SkipRetry`）

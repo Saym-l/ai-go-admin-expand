@@ -3,14 +3,17 @@ package cache
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/ai-go-hub/ai-go-admin/internal/infra/cache/driver"
 	"github.com/ai-go-hub/ai-go-admin/internal/infra/config"
 )
+
+// ErrClosed 缓存服务已关闭时返回的错误
+var ErrClosed = errors.New("cache: 服务已关闭")
 
 // Driver 缓存存储驱动接口
 type Driver interface {
@@ -55,6 +58,14 @@ func (s *Service) Delete(ctx context.Context, key string) error {
 // GetDelete 原子地获取并删除键（一次性消费语义）
 func (s *Service) GetDelete(ctx context.Context, key string) ([]byte, bool, error) {
 	return s.driver.GetDelete(ctx, s.prefix+key)
+}
+
+// Ping 校验底层驱动连通性；不支持 Ping 的驱动视为空操作
+func (s *Service) Ping(ctx context.Context) error {
+	if pinger, ok := s.driver.(interface{ Ping(context.Context) error }); ok {
+		return pinger.Ping(ctx)
+	}
+	return nil
 }
 
 // Close 关闭底层驱动资源；不支持 Close 的驱动视为空操作
@@ -110,30 +121,51 @@ func Delete(ctx context.Context, key string) error {
 // ==================== 全局单例 ====================
 
 var (
-	instance    *Service
-	once        sync.Once
-	initialized atomic.Bool
+	instanceMu sync.Mutex
+	instance   *Service
+	closed     bool
 )
+
+// closedDriver 已关闭后的兜底驱动，避免停机后迟到调用泄漏新资源或空指针 panic
+type closedDriver struct{}
+
+func (closedDriver) Get(context.Context, string) ([]byte, bool, error)        { return nil, false, ErrClosed }
+func (closedDriver) Set(context.Context, string, []byte, time.Duration) error { return ErrClosed }
+func (closedDriver) Delete(context.Context, string) error                     { return ErrClosed }
+func (closedDriver) GetDelete(context.Context, string) ([]byte, bool, error) {
+	return nil, false, ErrClosed
+}
 
 // Manager 返回全局缓存实例，首次调用时根据配置自动初始化
 func Manager() *Service {
-	once.Do(func() {
-		if !config.Initialized() {
-			panic("cache: 配置尚未初始化")
-		}
-		cfg := config.Get().Cache
-		instance = NewService(NewDriver(cfg), cfg.Prefix)
-		initialized.Store(true)
-	})
+	instanceMu.Lock()
+	defer instanceMu.Unlock()
+
+	if instance != nil {
+		return instance
+	}
+	if closed {
+		return NewService(closedDriver{}, "")
+	}
+	if !config.Initialized() {
+		panic("cache: 配置尚未初始化")
+	}
+	cfg := config.Get().Cache
+	instance = NewService(NewDriver(cfg), cfg.Prefix)
 	return instance
 }
 
-// Close 关闭全局缓存实例；未初始化过则为空操作
+// Close 关闭全局缓存实例；未初始化过则标记已关闭并视为空操作
 func Close() error {
-	if !initialized.Load() {
+	instanceMu.Lock()
+	closed = true
+	svc := instance
+	instanceMu.Unlock()
+
+	if svc == nil {
 		return nil
 	}
-	return instance.Close()
+	return svc.Close()
 }
 
 // NewDriver 根据配置创建缓存驱动

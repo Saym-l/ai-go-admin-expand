@@ -6,7 +6,7 @@ params: 任务参数
 timeout: 超时时间
 inheritGlobal: 继承全局
 timeoutTip: 秒，0 表示继承全局默认
-paramsTip: 'JSON 格式，可为空，如 ｛"keep_days": 30｝'
+paramsTip: "JSON 格式，可为空，如 {'{'}\"keep_days\": 30{'}'}"
 source: 来源
 sourceCode: 代码
 sourceManual: 手动
@@ -24,3 +24,7 @@ success: 成功
 fail: 失败
 cronExprTip: 支持标准 5 段（分）或 6 段（秒）表达式，如 0 3 * * * 或 */5 * * * * *
 nameTip: 唯一标识，建议使用小写字母与下划线
+enable: 启用
+disable: 禁用
+messageDetail: 输出详情
+codeJobDeleteTip: 代码任务「{name}」正在启用中，不可直接删除

@@ -23,7 +23,13 @@
                 <el-table-column :label="t('routine.crontab.startedAt')" prop="started_at" width="170" align="center">
                     <template #default="{ row }">{{ formatTime(row.started_at) }}</template>
                 </el-table-column>
-                <el-table-column :label="t('routine.crontab.message')" prop="message" show-overflow-tooltip />
+                <el-table-column :label="t('routine.crontab.message')" prop="message">
+                    <template #default="{ row }">
+                        <div v-if="row.message" class="log-message-cell" @click="openDetail(row.message)">
+                            <span class="log-message-preview">{{ row.message }}</span>
+                        </div>
+                    </template>
+                </el-table-column>
             </el-table>
             <div class="log-pagination">
                 <el-pagination
@@ -32,12 +38,16 @@
                     :total="total"
                     :page-sizes="[10, 20, 50]"
                     layout="total, sizes, prev, pager, next"
-                    @current-change="loadData"
-                    @size-change="loadData"
+                    @current-change="onCurrentChange"
+                    @size-change="onSizeChange"
                 />
             </div>
         </div>
     </el-drawer>
+
+    <el-dialog v-model="detailVisible" :title="t('routine.crontab.messageDetail')" width="720px" append-to-body>
+        <pre class="log-message-pre">{{ detailMessage }}</pre>
+    </el-dialog>
 </template>
 
 <script setup lang="ts">
@@ -57,12 +67,23 @@ const page = ref(1)
 const limit = ref(10)
 const crontabId = ref<number | string>('')
 const drawerTitle = ref('')
+const detailVisible = ref(false)
+const detailMessage = ref('')
+
+// 请求序号防乱序，避免快速切页或切换任务时旧响应覆盖新结果
+let reqSeq = 0
 
 const formatTime = (val: string) => {
     return val ? dayjs(val).format('YYYY-MM-DD HH:mm:ss') : ''
 }
 
+const openDetail = (msg: string) => {
+    detailMessage.value = msg
+    detailVisible.value = true
+}
+
 const loadData = () => {
+    const seq = ++reqSeq
     loading.value = true
     request({
         url: '/admin/routine/crontab/log/list',
@@ -80,17 +101,31 @@ const loadData = () => {
         },
     })
         .then((res) => {
+            if (seq !== reqSeq) return
             list.value = res.data.data.list
             total.value = res.data.data.total
         })
         .finally(() => {
-            loading.value = false
+            if (seq === reqSeq) {
+                loading.value = false
+            }
         })
+}
+
+const onCurrentChange = () => {
+    loadData()
+}
+
+const onSizeChange = () => {
+    page.value = 1
+    loadData()
 }
 
 const open = (row: TableRow) => {
     crontabId.value = row.id
     drawerTitle.value = `【${row.title}】${t('routine.crontab.logOf')}`
+    list.value = []
+    total.value = 0
     page.value = 1
     visible.value = true
     loadData()
@@ -116,5 +151,31 @@ defineExpose({ open })
 .log-pagination {
     display: flex;
     justify-content: flex-end;
+}
+.log-message-cell {
+    cursor: pointer;
+    color: var(--el-text-color-regular);
+    &:hover {
+        color: var(--el-color-primary);
+    }
+}
+.log-message-preview {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.log-message-pre {
+    margin: 0;
+    padding: 12px;
+    max-height: 60vh;
+    overflow: auto;
+    white-space: pre-wrap;
+    word-break: break-all;
+    background: var(--el-fill-color-light);
+    border-radius: 4px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 12px;
+    line-height: 1.5;
 }
 </style>

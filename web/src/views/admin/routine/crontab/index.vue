@@ -20,7 +20,7 @@ import { getDefaultOptButtons } from '@/components/table/index'
 import Table from '@/components/table/index.vue'
 import { useTableManager } from '@/hooks/useTableManager'
 import { auth } from '@/utils/common'
-import { TableColumnCtx } from 'element-plus'
+import { ElMessage, TableColumnCtx } from 'element-plus'
 import { useI18n } from 'vue-i18n'
 import DialogForm from './dialogForm.vue'
 import LogDrawer from './logDrawer.vue'
@@ -31,10 +31,10 @@ const { t } = useI18n()
 const logDrawerRef = useTemplateRef('logDrawerRef')
 
 const optButtons = getDefaultOptButtons(['edit', 'delete'])
-// 代码定义的任务不允许删除（删除会在下次启动复活）；编辑弹窗中仅开放状态与超时时间
+// 启用中的代码任务隐藏删除按钮；已自动禁用的孤儿代码任务允许点击删除（由后端权威校验是否仍在代码注册表）
 for (const btn of optButtons) {
     if (btn.name === 'delete') {
-        btn.display = (row: TableRow) => row.source !== 'code'
+        btn.display = (row: TableRow) => row.source !== 'code' || row.status === 'disable'
     }
 }
 optButtons.unshift(
@@ -105,6 +105,11 @@ const tableManager = useTableManager({
                 align: 'center',
                 render: 'switch',
                 operator: 'eq',
+                comSearchRender: 'select',
+                dict: {
+                    enable: t('routine.crontab.enable'),
+                    disable: t('routine.crontab.disable'),
+                },
                 width: 90,
                 customRenderAttr: {
                     switch: {
@@ -145,6 +150,18 @@ const tableManager = useTableManager({
         filter: {
             sort: 'id',
             order: 'asc',
+        },
+    },
+    before: {
+        delete({ pks }: { pks: (string | number)[] }) {
+            const pkSet = new Set(pks.map((v) => String(v)))
+            const blocked = (tableManager.table.data ?? []).find(
+                (row: TableRow) => pkSet.has(String(row.id)) && row.source === 'code' && row.status === 'enable'
+            )
+            if (blocked) {
+                ElMessage.warning(t('routine.crontab.codeJobDeleteTip', { name: blocked.name }))
+                return false
+            }
         },
     },
 })

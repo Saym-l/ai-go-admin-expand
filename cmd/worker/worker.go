@@ -4,12 +4,14 @@ package worker
 import (
 	"context"
 	"fmt"
+	"log"
 	"os/signal"
 	"syscall"
 	"time"
 
 	"github.com/spf13/cobra"
 
+	"github.com/ai-go-hub/ai-go-admin/internal/infra/cache"
 	"github.com/ai-go-hub/ai-go-admin/internal/infra/config"
 	"github.com/ai-go-hub/ai-go-admin/internal/infra/database"
 	"github.com/ai-go-hub/ai-go-admin/internal/infra/queue"
@@ -46,6 +48,14 @@ func Run(cmd *cobra.Command, args []string) error {
 	if err := database.Init(); err != nil {
 		return fmt.Errorf("初始化数据库: %w", err)
 	}
+	defer func() {
+		if err := cache.Close(); err != nil {
+			log.Printf("[worker] 关闭缓存资源失败: %v", err)
+		}
+		if err := database.Close(); err != nil {
+			log.Printf("[worker] 关闭数据库连接失败: %v", err)
+		}
+	}()
 
 	if err := queue.Manager().StartWorker(); err != nil {
 		return fmt.Errorf("启动队列消费者: %w", err)
@@ -56,6 +66,10 @@ func Run(cmd *cobra.Command, args []string) error {
 	defer stop()
 	<-ctx.Done()
 
+	// 收到首个信号后立即恢复默认信号处理，允许二次 Ctrl+C 强退
+	stop()
+	log.Printf("[worker] 收到退出信号，开始优雅关闭")
 	queue.Manager().Shutdown()
+	log.Printf("[worker] 优雅关闭完成")
 	return nil
 }

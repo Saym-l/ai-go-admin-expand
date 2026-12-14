@@ -79,6 +79,18 @@ func DB() *gorm.DB {
 	return db
 }
 
+// Close 关闭底层数据库连接池
+func Close() error {
+	if db == nil {
+		return nil
+	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		return err
+	}
+	return sqlDB.Close()
+}
+
 // 将 *gorm.DB 注入 gin.Context，绑定当前请求的 context
 func Middleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
