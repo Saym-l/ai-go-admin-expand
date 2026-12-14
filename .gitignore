@@ -31,3 +31,4 @@ dist/
 /docs/
 memory/
 *.log
+.winc/

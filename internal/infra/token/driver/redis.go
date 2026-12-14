@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -79,6 +80,11 @@ func (r *Redis) idxKey(userID uint, tokenType string) string {
 // Ping 检测 Redis 连通性
 func (r *Redis) Ping(ctx context.Context) error {
 	return r.client.Ping(ctx).Err()
+}
+
+// PoolStats 返回连接池统计
+func (r *Redis) PoolStats() *redis.PoolStats {
+	return r.client.PoolStats()
 }
 
 // Close 关闭 Redis 连接池
@@ -177,4 +183,106 @@ func (r *Redis) Clear(ctx context.Context, userID uint, tokenType string) error 
 // ClearExpired 清除过期令牌：Redis 驱动依赖 TTL 自动过期，无需清理
 func (r *Redis) ClearExpired(ctx context.Context) error {
 	return nil
+}
+
+// ListByUser 列出指定用户指定类型的全部令牌（兼容 ZSet 与旧版本 Set 索引）
+// 索引成员对应的令牌本体可能已过期被 Redis 自动淘汰，此类成员在返回结果中过滤并顺手从索引移除
+func (r *Redis) ListByUser(ctx context.Context, userID uint, tokenType string) ([]*model.Token, error) {
+	return r.listByIdxKeys(ctx, []string{r.idxKey(userID, tokenType)})
+}
+
+// ListAll 列出指定类型的全部令牌
+// SCAN 遍历该类型的全部用户索引键后批量取本体；在线会话等后台管理场景使用，数据量与在线管理员规模相当
+func (r *Redis) ListAll(ctx context.Context, tokenType string) ([]*model.Token, error) {
+	match := fmt.Sprintf("%sidx:%s:*", r.prefix, tokenType)
+	var idxKeys []string
+	var cursor uint64
+	for {
+		keys, next, err := r.client.Scan(ctx, cursor, match, 200).Result()
+		if err != nil {
+			return nil, err
+		}
+		idxKeys = append(idxKeys, keys...)
+		cursor = next
+		if cursor == 0 {
+			break
+		}
+	}
+	if len(idxKeys) == 0 {
+		return nil, nil
+	}
+	return r.listByIdxKeys(ctx, idxKeys)
+}
+
+// listByIdxKeys 按用户索引键列表批量取出全部令牌本体，按创建时间倒序返回
+// 索引成员对应的令牌本体可能已过期被 Redis 自动淘汰，此类成员在返回结果中过滤并顺手从索引移除
+func (r *Redis) listByIdxKeys(ctx context.Context, idxKeys []string) ([]*model.Token, error) {
+	// 汇总全部索引成员（member=令牌 sha256），并记录成员所属的索引键以便清理残留
+	type memberRef struct {
+		member string
+		idxKey string
+	}
+	var refs []memberRef
+	for _, idxKey := range idxKeys {
+		members, err := r.client.ZRange(ctx, idxKey, 0, -1).Result()
+		if err != nil {
+			if strings.Contains(err.Error(), "WRONGTYPE") {
+				members, err = r.client.SMembers(ctx, idxKey).Result()
+			}
+			if err != nil {
+				return nil, err
+			}
+		}
+		for _, m := range members {
+			refs = append(refs, memberRef{member: m, idxKey: idxKey})
+		}
+	}
+	if len(refs) == 0 {
+		return nil, nil
+	}
+
+	// 单次流水线批量取令牌本体，避免逐成员 RTT
+	type entry struct {
+		memberRef
+		cmd *redis.StringCmd
+	}
+	pipe := r.client.Pipeline()
+	entries := make([]entry, 0, len(refs))
+	for _, ref := range refs {
+		entries = append(entries, entry{memberRef: ref, cmd: pipe.Get(ctx, r.key(ref.member))})
+	}
+	// Exec 返回首个错误，此处逐条检查各自错误，忽略 Exec 汇总错误
+	_, _ = pipe.Exec(ctx)
+
+	out := make([]*model.Token, 0, len(entries))
+	stale := make(map[string][]any)
+	for _, e := range entries {
+		data, err := e.cmd.Bytes()
+		if errors.Is(err, redis.Nil) {
+			// 本体已过期淘汰但索引成员残留（尚未被写入路径修剪）
+			stale[e.idxKey] = append(stale[e.idxKey], e.member)
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		var t model.Token
+		if err := json.Unmarshal(data, &t); err != nil {
+			// 数据损坏的条目视为残留一并清理
+			stale[e.idxKey] = append(stale[e.idxKey], e.member)
+			continue
+		}
+		t.Token = e.member
+		out = append(out, &t)
+	}
+	for idxKey, members := range stale {
+		// 索引清理失败不影响列表主流程
+		_ = r.client.ZRem(ctx, idxKey, members...).Err()
+	}
+
+	// 按创建时间倒序
+	sort.Slice(out, func(i, j int) bool {
+		return out[i].CreatedAt.After(out[j].CreatedAt)
+	})
+	return out, nil
 }

@@ -59,3 +59,35 @@ func (d *Database) ClearExpired(ctx context.Context) error {
 		Delete(ctx)
 	return err
 }
+
+// ListAll 列出指定类型的全部未过期令牌，按创建时间倒序
+func (d *Database) ListAll(ctx context.Context, tokenType string) ([]*model.Token, error) {
+	list, err := gorm.G[model.Token](database.DB()).
+		Where("type = ? AND expired_at > ?", tokenType, time.Now()).
+		Order("created_at DESC").
+		Find(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]*model.Token, 0, len(list))
+	for i := range list {
+		out = append(out, &list[i])
+	}
+	return out, nil
+}
+
+// ListByUser 列出指定用户指定类型的全部未过期令牌，按创建时间倒序
+func (d *Database) ListByUser(ctx context.Context, userID uint, tokenType string) ([]*model.Token, error) {
+	list, err := gorm.G[model.Token](database.DB()).
+		Where("user_id = ? AND type = ? AND expired_at > ?", userID, tokenType, time.Now()).
+		Order("created_at DESC").
+		Find(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]*model.Token, 0, len(list))
+	for i := range list {
+		out = append(out, &list[i])
+	}
+	return out, nil
+}

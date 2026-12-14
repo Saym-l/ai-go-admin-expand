@@ -1,0 +1,2 @@
+ALTER TABLE "__PREFIX__tokens" DROP COLUMN IF EXISTS "ip";
+ALTER TABLE "__PREFIX__tokens" DROP COLUMN IF EXISTS "user_agent";

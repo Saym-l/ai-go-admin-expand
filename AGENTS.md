@@ -65,6 +65,10 @@
 
 `internal/infra/cache/` 定义字节级 `Driver` 接口（`Get`/`Set`/`Delete`/`GetDelete`）与全局单例 `Manager()`（互斥锁 + 关闭状态保护，依据 `cache.driver` 配置选驱动），驱动实现位于 `driver/`：`memory` 自研进程内存驱动（仅单实例，定期清理过期键并支持 `cache.memory.max_entries` LRU 上限且淘汰前优先清扫过期条目）、`redis` 基于 go-redis/v9（需 Redis 6.2+，`GetDelete` 依赖 GETDEL，启动期 Ping 探活）；二者均可经 `cache.Close()` 优雅释放资源。**Go 方法不能带类型参数**，因此泛型包装是包级函数：`cache.Get[T](ctx, key)` / `cache.Set[T](ctx, key, val, ttl)` / `cache.Delete` / `cache.GetDelete[T]`（原子一次性消费语义，用于验证码消费），内部 JSON 序列化并自动拼接 `cache.prefix` 前缀（`ttl<=0` 永不过期）。验证码数据存于缓存（键 `captcha:{uuid}`，TTL 自动过期），不再入库。新增配置项在 `config/cache.yaml` 与 `Config.Cache` 同步。
 
+### 日志（slog）
+
+`internal/infra/log/` 基于标准库 `log/slog`：`Init()`（须紧随 `config.Init` 调用）按 `config/log.yaml` 装配全局默认 logger（级别/格式/stdout+文件 lumberjack 切割双写），自定义 handler 在输出时自动从 context 提取 `request_id` 附加。**业务代码直接使用 slog 包级函数，无额外封装**：有 ctx 用 `slog.InfoContext(ctx, ...)`（自动携带 request_id，GORM 日志亦同），启动/停机等无 ctx 场景用 `slog.Info(...)`；组件日志统一加 `"component"` 属性（serve/worker/queue/task/gorm/admin_log）。格式留空自动（gin debug=text，release=json）；SQL 语句日志在 debug 级别输出，慢 SQL（>200ms）/执行错误不受级别限制；docker 部署经 `deploy/config.docker.yaml` 关闭文件双写纯走 stdout。CLI 交互输出（migrate 等）仍用 `fmt.Printf`，不走日志体系
+
 ### 定时任务
 
 `internal/task/` 基于 robfig/cron/v3 封装调度器（`Manager()` 单例），`serve` 启动时随生命周期启动。要点：
@@ -89,11 +93,17 @@
 
 ### 身份令牌（Token）
 
-`internal/infra/token/token.go` 定义 `Driver` 接口与全局单例 `Manager()`（`sync.Once` 懒初始化，依据 `token.driver` 配置选驱动，当前仅 `database` 驱动）。Token 入库前做 **SHA256**，校验/删除时同样哈希后比对。认证中间件 `middleware/admin_auth.go`：`AdminAuth`（管理员强制登录认证）、`AdminAuthOptional`（管理员可选登录认证），从 `Authorization: Bearer <token>` 提取，校验后注入 `AdminSession` 到 context。
+`internal/infra/token/token.go` 定义 `Driver` 接口与全局单例 `Manager()`（`sync.Once` 懒初始化，依据 `token.driver` 配置选驱动）。Token 入库前做 **SHA256**，校验/删除时同样哈希后比对；`token.Hash(raw)` 导出该哈希算法，会话标识等场景使用（哈希无法逆推原始令牌，可安全暴露给前端）。认证中间件 `middleware/admin_auth.go`：`AdminAuth`（管理员强制登录认证）、`AdminAuthOptional`（管理员可选登录认证），从 `Authorization: Bearer <token>` 提取，校验后注入 `AdminSession` 到 context。
+
+令牌携带登录会话元数据（`ip` / `user_agent`，登录时写入，database 驱动对应 tokens 表两列，redis 驱动随 JSON 自动持久化），支撑在线会话管理：驱动接口含 `ListByUser`（redis 走用户 ZSet 索引 + pipeline 取本体，顺路清理过期残留成员；database 按未过期查询）与 `ListAll`（redis SCAN 遍历该类型全部用户索引键，database 按类型全量查询），`Service.DeleteHashed` 按哈希直接删除。
+
+登录日志：`login_logs` 表记录每次登录尝试（验证码失败除外，属机器人噪音），写入时经 `pkg/util.ParseUserAgent` 解析浏览器/OS/设备快照；`AdminService.Login` 各结局（用户不存在/锁定/密码错误/禁用/成功）均埋点且写日志失败不影响登录主流程。页面 `routine/loginLog`，只读 + 删除。该解析函数由会话管理与登录日志共用
+
+控制台 dashboard：`GET /admin/dashboard`（仅 `AdminAuth` 不设权限节点，登录后落地页）聚合真实数据——runtime 信息（goroutine/内存/运行时长）、DB 连接池、Redis 探活（复用 token 驱动 Ping）、业务计数（在线会话数/今日登录/管理员/启用中定时任务）、近 7 天登录趋势（login_logs 按日聚合，无数据日期补零）；各项独立容错，单项失败不影响整体。前端 `views/admin/dashboard.vue` 全为真实数据，无 mock会话模块位于 `routine/session`（前后端同名），是**全账号会话管理**：列表返回全部管理员账号的在线会话并富化 username/nickname，操作权限完全由权限节点控制（无归属校验，可踢任意会话含自己的）；因数据非单表直查，列表在 service 层内存完成筛选（仅支持列声明的 eq/ILIKE/BETWEEN 子集，大小写约定与通用服务一致）/排序（字段白名单）/分页，UA 在服务端经 mileusna/useragent 解析为浏览器/操作系统/设备类型
 
 ### 中间件
 
-除认证中间件 `AdminAuth、AdminAuthOptional` 以外，额外提供了 `AdminPermission`（管理员权限校验中间件，无需验权的路由则无需使用此中间件，使用此中间件必须先使用 `AdminAuth`中间件）、`AdminLog`（管理员日志记录中间件，已为 `/admin` 分组路由统一注册）
+除认证中间件 `AdminAuth、AdminAuthOptional` 以外，额外提供了 `AdminPermission`（管理员权限校验中间件，无需验权的路由则无需使用此中间件，使用此中间件必须先使用 `AdminAuth`中间件）、`AdminLog`（管理员日志记录中间件，已为 `/admin` 分组路由统一注册）。请求链路中间件按序为：`RequestID`（注入/透传 `X-Request-Id`）→ `AccessLog`（访问日志，`log.access` 控制开关）→ `Recovery`（panic 堆栈入日志并返回统一 500 响应），三者注册于 CORS/Throttle 之前，故 `gin` 引擎用 `gin.New()` 而非 `gin.Default()`
 
 ### 统一响应
 

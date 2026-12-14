@@ -1,0 +1,9 @@
+title: 登录日志
+username: 用户名
+browser: 浏览器
+os: 操作系统
+device: 设备
+status: 状态
+statusSuccess: 成功
+statusFail: 失败
+message: 结果说明

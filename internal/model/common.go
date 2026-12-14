@@ -11,6 +11,8 @@ type Token struct {
 	Token     string    `gorm:"comment:令牌;type:varchar(64);primaryKey" json:"-"`
 	Type      string    `gorm:"comment:令牌类型;type:varchar(32);not null" json:"type"`
 	UserID    uint      `gorm:"comment:用户ID;not null;index" json:"user_id"`
+	IP        string    `gorm:"comment:登录IP;type:varchar(64);not null;default:''" json:"ip"`
+	UserAgent string    `gorm:"comment:登录User-Agent;type:varchar(255);not null;default:''" json:"user_agent"`
 	CreatedAt time.Time `gorm:"comment:创建时间" json:"created_at"`
 	ExpiredAt time.Time `gorm:"comment:过期时间;not null;index" json:"expired_at"`
 }

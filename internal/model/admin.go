@@ -207,3 +207,23 @@ func isSensitiveLogField(field string) bool {
 		strings.HasSuffix(name, "_pass") ||
 		strings.HasSuffix(name, "_token")
 }
+
+// LoginLog 登录日志模型
+type LoginLog struct {
+	ID        uint       `gorm:"comment:ID;primarykey;autoIncrement" json:"id"`
+	Username  string     `gorm:"comment:登录用户名;type:varchar(64);not null;default:''" json:"username"`
+	AdminID   uint       `gorm:"comment:管理员ID（失败且无此账号时为0）;not null;default:0" json:"admin_id"`
+	IP        string     `gorm:"comment:登录IP;type:varchar(64);not null;default:''" json:"ip"`
+	UserAgent string     `gorm:"comment:User-Agent;type:varchar(255);not null;default:''" json:"user_agent"`
+	Browser   string     `gorm:"comment:浏览器（含版本）;type:varchar(64);not null;default:''" json:"browser"`
+	OS        string     `gorm:"comment:操作系统（含版本）;type:varchar(64);not null;default:''" json:"os"`
+	Device    string     `gorm:"comment:设备类型;type:varchar(16);not null;default:'unknown'" json:"device"`
+	Status    string     `gorm:"comment:状态:success=成功,fail=失败;type:varchar(16);not null;default:'fail'" json:"status"`
+	Message   string     `gorm:"comment:结果说明（失败原因）;type:varchar(255);not null;default:''" json:"message"`
+	CreatedAt *time.Time `gorm:"comment:创建时间" json:"created_at"`
+}
+
+// TableName 指定 LoginLog 模型表名
+func (LoginLog) TableName() string {
+	return "login_logs"
+}

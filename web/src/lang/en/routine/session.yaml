@@ -1,0 +1,18 @@
+title: Online Sessions
+account: Account
+browser: Browser
+os: OS
+device: Device
+deviceDesktop: Desktop
+deviceMobile: Mobile
+deviceTablet: Tablet
+deviceBot: Bot
+deviceUnknown: Unknown
+current: Current
+currentDevice: Current device
+loginAt: Signed in at
+expireAt: Expires at
+kick: Revoke session
+kickTip: Revoke this session? The login state of the device will expire immediately
+kickUser: Revoke all sessions of this account
+kickUserTip: Revoke all sessions of account {name}? The login state of all its devices will expire immediately

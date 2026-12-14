@@ -12,10 +12,12 @@ import (
 	"github.com/ai-go-hub/ai-go-admin/internal/infra/permission"
 	"github.com/ai-go-hub/ai-go-admin/internal/infra/token"
 	"github.com/ai-go-hub/ai-go-admin/internal/model"
+	"github.com/ai-go-hub/ai-go-admin/internal/repository"
 	repoAdmin "github.com/ai-go-hub/ai-go-admin/internal/repository/admin"
 	repoCommon "github.com/ai-go-hub/ai-go-admin/internal/repository/common"
 	"github.com/ai-go-hub/ai-go-admin/internal/service"
 	"github.com/ai-go-hub/ai-go-admin/pkg/tree"
+	"github.com/ai-go-hub/ai-go-admin/pkg/util"
 
 	"github.com/google/uuid"
 	"golang.org/x/crypto/bcrypt"
@@ -49,7 +51,24 @@ const (
 )
 
 // Login 管理员登录
-func (s *AdminService) Login(ctx context.Context, req *dto.LoginRequest, clientIP string) (*dto.LoginResponse, error) {
+// writeLoginLog 写入登录日志，尽最大努力记录，失败不影响登录主流程
+func (s *AdminService) writeLoginLog(ctx context.Context, username string, adminID uint, clientIP string, userAgent string, status string, message string) {
+	browser, os, device := util.ParseUserAgent(userAgent)
+	entry := &model.LoginLog{
+		Username:  username,
+		AdminID:   adminID,
+		IP:        clientIP,
+		UserAgent: util.TruncateStr(userAgent, 255),
+		Browser:   browser,
+		OS:        os,
+		Device:    device,
+		Status:    status,
+		Message:   message,
+	}
+	_ = repoAdmin.NewLoginLogRepository().Create(ctx, entry, repository.Options{})
+}
+
+func (s *AdminService) Login(ctx context.Context, req *dto.LoginRequest, clientIP string, userAgent string) (*dto.LoginResponse, error) {
 	if config.Get().Captcha.Switches.AdminLogin {
 		if ok, err := captcha.Check(ctx, req.Captcha, true); !ok {
 			return nil, fmt.Errorf("验证码错误：%w", err)
@@ -67,6 +86,7 @@ func (s *AdminService) Login(ctx context.Context, req *dto.LoginRequest, clientI
 			password = password[:72]
 		}
 		_, _ = bcrypt.GenerateFromPassword(password, bcrypt.DefaultCost)
+		s.writeLoginLog(ctx, req.Username, 0, clientIP, userAgent, "fail", errWrongCredentials.Error())
 		return nil, errWrongCredentials
 	}
 
@@ -79,6 +99,7 @@ func (s *AdminService) Login(ctx context.Context, req *dto.LoginRequest, clientI
 	// 锁定中直接拒绝：不校验密码、不写库，时间锚点保持冻结，锁定时长固定为 loginLockDuration；
 	// 窗口过期后上方已清零计数，自然放行。
 	if admin.LoginFailure >= maxLoginFailures {
+		s.writeLoginLog(ctx, req.Username, admin.ID, clientIP, userAgent, "fail", "账号已锁定")
 		return nil, errors.New("请求频繁，请改天再试")
 	}
 
@@ -86,11 +107,13 @@ func (s *AdminService) Login(ctx context.Context, req *dto.LoginRequest, clientI
 	if err := bcrypt.CompareHashAndPassword([]byte(admin.Password), []byte(req.Password)); err != nil {
 		// 记录失败次数并刷新时间锚点，达到阈值后锚点冻结，账号进入锁定
 		_ = s.repo.RecordLoginFailure(ctx, admin.ID, clientIP, maxLoginFailures)
+		s.writeLoginLog(ctx, req.Username, admin.ID, clientIP, userAgent, "fail", errWrongCredentials.Error())
 		return nil, errWrongCredentials
 	}
 
 	// 检查账号状态
 	if admin.Status == "disable" {
+		s.writeLoginLog(ctx, req.Username, admin.ID, clientIP, userAgent, "fail", "账号已被禁用")
 		return nil, errors.New("账号已被禁用")
 	}
 
@@ -107,17 +130,20 @@ func (s *AdminService) Login(ctx context.Context, req *dto.LoginRequest, clientI
 		expiredAt = time.Now().Add(time.Duration(expireCfg.AdminRemember) * time.Hour)
 	}
 
-	// 创建令牌
+	// 创建令牌（记录登录会话元数据，服务于在线会话管理）
 	tk := &model.Token{
 		Token:     tokenStr,
 		Type:      token.TypeAdminLogin,
 		UserID:    admin.ID,
+		IP:        clientIP,
+		UserAgent: util.TruncateStr(userAgent, 255),
 		CreatedAt: time.Now(),
 		ExpiredAt: expiredAt,
 	}
 	if err := token.Manager().Create(ctx, tk); err != nil {
 		return nil, errors.New("保存令牌失败")
 	}
+	s.writeLoginLog(ctx, req.Username, admin.ID, clientIP, userAgent, "success", "登录成功")
 
 	adminDTO, err := dto.NewAdmin(admin)
 	if err != nil {

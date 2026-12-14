@@ -1,0 +1,9 @@
+title: Login Logs
+username: Username
+browser: Browser
+os: OS
+device: Device
+status: Status
+statusSuccess: Success
+statusFail: Failed
+message: Message

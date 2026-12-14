@@ -204,3 +204,138 @@ func TestRedisClear(t *testing.T) {
 		t.Error("其他用户令牌不应受影响")
 	}
 }
+
+func TestRedisListByUser(t *testing.T) {
+	r, mr := newTestRedis(t, "")
+	ctx := context.Background()
+
+	// 空索引返回空列表
+	if list, err := r.ListByUser(ctx, 1, "admin_login"); err != nil || len(list) != 0 {
+		t.Fatalf("空索引应返回空列表: len=%d err=%v", len(list), err)
+	}
+
+	// 写入三个令牌（含元数据），一个属于其他用户，一个已过期
+	base := time.Now()
+	mk := func(hash string, uid uint, ip, ua string, created, expired time.Time) {
+		if err := r.Create(ctx, &model.Token{
+			Token: hash, Type: "admin_login", UserID: uid,
+			IP: ip, UserAgent: ua,
+			CreatedAt: created, ExpiredAt: expired,
+		}); err != nil {
+			t.Fatalf("Create %s: %v", hash, err)
+		}
+	}
+	mk("hash-old", 1, "1.1.1.1", "curl/7", base.Add(-2*time.Hour), base.Add(2*time.Hour))
+	mk("hash-new", 1, "2.2.2.2", "curl/8", base.Add(-time.Hour), base.Add(3*time.Hour))
+	mk("hash-other", 2, "3.3.3.3", "curl/9", base.Add(-time.Hour), base.Add(3*time.Hour))
+
+	list, err := r.ListByUser(ctx, 1, "admin_login")
+	if err != nil {
+		t.Fatalf("ListByUser: %v", err)
+	}
+	if len(list) != 2 {
+		t.Fatalf("应返回 2 个令牌: %d", len(list))
+	}
+	// 按创建时间倒序：hash-new 在前
+	if list[0].Token != "hash-new" || list[1].Token != "hash-old" {
+		t.Fatalf("排序错误: %s, %s", list[0].Token, list[1].Token)
+	}
+	// 元数据完整回填
+	if list[0].IP != "2.2.2.2" || list[0].UserAgent != "curl/8" {
+		t.Fatalf("元数据缺失: %+v", list[0])
+	}
+
+	// 过期成员本体被 TTL 淘汰后应自动过滤并清理索引残留
+	if err := r.Create(ctx, &model.Token{
+		Token: "hash-short", Type: "admin_login", UserID: 1,
+		CreatedAt: base, ExpiredAt: base.Add(time.Second),
+	}); err != nil {
+		t.Fatalf("Create hash-short: %v", err)
+	}
+	mr.FastForward(2 * time.Second)
+
+	list, err = r.ListByUser(ctx, 1, "admin_login")
+	if err != nil {
+		t.Fatalf("ListByUser: %v", err)
+	}
+	for _, tk := range list {
+		if tk.Token == "hash-short" {
+			t.Fatal("已过期本体不应出现在列表中")
+		}
+	}
+	members, err := r.client.ZRange(ctx, r.idxKey(1, "admin_login"), 0, -1).Result()
+	if err != nil {
+		t.Fatalf("ZRange: %v", err)
+	}
+	for _, m := range members {
+		if m == "hash-short" {
+			t.Fatal("索引残留成员未被清理")
+		}
+	}
+}
+
+func TestRedisListAll(t *testing.T) {
+	r, mr := newTestRedis(t, "")
+	ctx := context.Background()
+
+	// 空索引返回空列表
+	if list, err := r.ListAll(ctx, "admin_login"); err != nil || len(list) != 0 {
+		t.Fatalf("空索引应返回空列表: len=%d err=%v", len(list), err)
+	}
+
+	// 两个用户各两个令牌，另一类型的令牌不应混入；按创建时间倒序
+	base := time.Now()
+	mk := func(hash string, uid uint, tokenType string, created, expired time.Time) {
+		if err := r.Create(ctx, &model.Token{
+			Token: hash, Type: tokenType, UserID: uid,
+			CreatedAt: created, ExpiredAt: expired,
+		}); err != nil {
+			t.Fatalf("Create %s: %v", hash, err)
+		}
+	}
+	mk("hash-u1-old", 1, "admin_login", base.Add(-3*time.Hour), base.Add(2*time.Hour))
+	mk("hash-u2-new", 2, "admin_login", base.Add(-time.Hour), base.Add(2*time.Hour))
+	mk("hash-u1-new", 1, "admin_login", base.Add(-2*time.Hour), base.Add(2*time.Hour))
+	mk("hash-other-type", 1, "other_type", base, base.Add(2*time.Hour))
+
+	list, err := r.ListAll(ctx, "admin_login")
+	if err != nil {
+		t.Fatalf("ListAll: %v", err)
+	}
+	if len(list) != 3 {
+		t.Fatalf("应返回 3 个令牌: %d", len(list))
+	}
+	// 按创建时间倒序：u2-new > u1-new > u1-old
+	want := []string{"hash-u2-new", "hash-u1-new", "hash-u1-old"}
+	for i, tk := range list {
+		if tk.Token != want[i] {
+			t.Fatalf("排序错误: 期望 %v 实际 [%s %s %s]", want, list[0].Token, list[1].Token, list[2].Token)
+		}
+	}
+
+	// 某用户索引中的过期本体残留应被过滤并清理
+	if err := r.Create(ctx, &model.Token{
+		Token: "hash-short", Type: "admin_login", UserID: 2,
+		CreatedAt: base, ExpiredAt: base.Add(time.Second),
+	}); err != nil {
+		t.Fatalf("Create hash-short: %v", err)
+	}
+	mr.FastForward(2 * time.Second)
+
+	list, err = r.ListAll(ctx, "admin_login")
+	if err != nil {
+		t.Fatalf("ListAll: %v", err)
+	}
+	if len(list) != 3 {
+		t.Fatalf("过期残留应被过滤: len=%d", len(list))
+	}
+	members, err := r.client.ZRange(ctx, r.idxKey(2, "admin_login"), 0, -1).Result()
+	if err != nil {
+		t.Fatalf("ZRange: %v", err)
+	}
+	for _, m := range members {
+		if m == "hash-short" {
+			t.Fatal("索引残留成员未被清理")
+		}
+	}
+}

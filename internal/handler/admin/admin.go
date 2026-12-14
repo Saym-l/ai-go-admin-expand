@@ -56,7 +56,7 @@ func (h *AdminHandler) Login(c *gin.Context) {
 
 	c.Set(middleware.CtxAdminLogTitleKey, "登录")
 
-	result, err := h.svc.Login(c.Request.Context(), &req, httpx.ClientIP(c))
+	result, err := h.svc.Login(c.Request.Context(), &req, httpx.ClientIP(c), httpx.UserAgent(c))
 	if err != nil {
 		httpx.Fail(c, httpx.WithMessage(err.Error()))
 		return

@@ -1,0 +1,18 @@
+title: 在线会话
+account: 账号
+browser: 浏览器
+os: 操作系统
+device: 设备
+deviceDesktop: 桌面
+deviceMobile: 手机
+deviceTablet: 平板
+deviceBot: 爬虫
+deviceUnknown: 未知
+current: 当前
+currentDevice: 当前设备
+loginAt: 登录时间
+expireAt: 过期时间
+kick: 下线会话
+kickTip: 确定将该会话下线？对应设备的登录状态将立即失效
+kickUser: 下线该账号全部会话
+kickUserTip: 确定下线账号 {name} 的全部会话？该账号所有设备的登录状态将立即失效

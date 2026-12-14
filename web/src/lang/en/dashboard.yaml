@@ -50,3 +50,26 @@ usability: Usability
 scalability: Scalability
 currentVersion: Current Version
 previousVersion: Previous Version
+
+# Real data panels
+kpiSessions: Online Sessions
+kpiSessionsSub: Active devices across all accounts
+kpiLoginToday: Logins Today
+kpiLoginTodaySub: Login log entries today
+kpiAdmins: Admins
+kpiAdminsSub: Total admin accounts
+kpiCrontab: Cron Jobs
+kpiCrontabSub: Enabled jobs
+loginTrend: Login Trend (7 days)
+trendSuccess: Success
+trendFail: Failed
+systemInfo: System Info
+uptime: Uptime
+memory: Memory
+serviceStatus: Service Status
+dbPool: Pool
+inUse: in use
+idle: idle
+open: open
+connected: Connected
+disconnected: Disconnected

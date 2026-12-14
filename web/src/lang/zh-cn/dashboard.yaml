@@ -50,3 +50,26 @@ usability: 易用性
 scalability: 扩展性
 currentVersion: 当前版本
 previousVersion: 上一版本
+
+# 真实数据面板
+kpiSessions: 在线会话
+kpiSessionsSub: 全部账号当前在线设备数
+kpiLoginToday: 今日登录
+kpiLoginTodaySub: 今日登录日志条数
+kpiAdmins: 管理员
+kpiAdminsSub: 后台管理员账号总数
+kpiCrontab: 定时任务
+kpiCrontabSub: 启用中的任务数
+loginTrend: 近 7 天登录趋势
+trendSuccess: 成功
+trendFail: 失败
+systemInfo: 系统信息
+uptime: 运行时长
+memory: 内存占用
+serviceStatus: 服务状态
+dbPool: 连接池
+inUse: 使用中
+idle: 空闲
+open: 打开
+connected: 连接正常
+disconnected: 连接异常
