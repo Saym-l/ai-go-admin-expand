@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log"
+	"log/slog"
 	"math"
 	"sort"
 	"strconv"
@@ -147,7 +147,7 @@ func (s *CrontabService) Delete(ctx context.Context, opts service.Options) error
 	}
 	logRepo := repoCrontab.NewCrontabLogRepository()
 	if err := logRepo.DeleteByCrontabIDs(ctx, ids); err != nil {
-		log.Printf("[task] 删除任务 %v 执行日志失败: %v", ids, err)
+		slog.Error("删除任务执行日志失败", "component", "task", "ids", ids, "error", err)
 	}
 	return nil
 }

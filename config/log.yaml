@@ -1,0 +1,19 @@
+# 日志配置
+log:
+  # 日志级别: debug|info|warn|error
+  # SQL 语句日志在 debug 级别输出（慢 SQL 与执行错误不受级别限制）
+  level: info
+  # 输出格式: text|json，留空自动（gin debug 模式 text，release 模式 json）
+  format: ""
+  # 是否记录 HTTP 访问日志（每个请求一行，含状态码/耗时/客户端 IP，自动携带 request_id）
+  access: true
+  # 文件输出：启用后与 stdout 双写；多进程部署同一机器时应错开 path 避免切割冲突
+  file:
+    enabled: true
+    path: log/aigo.log
+    # 单个日志文件最大尺寸（MB），超出后切割
+    max_size: 100
+    # 保留的旧日志文件最大数量
+    max_backups: 10
+    # 保留天数
+    max_age: 30

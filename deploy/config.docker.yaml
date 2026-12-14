@@ -27,3 +27,8 @@ cache:
   driver: redis
 
 # token.driver 框架默认即 redis，queue.worker.enabled 默认开启，无需重复声明
+
+# 容器内日志走 stdout 由 docker 收集，关闭文件双写（release 模式自动 json 格式）
+log:
+  file:
+    enabled: false

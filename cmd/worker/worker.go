@@ -4,7 +4,7 @@ package worker
 import (
 	"context"
 	"fmt"
-	"log"
+	"log/slog"
 	"os/signal"
 	"syscall"
 	"time"
@@ -14,6 +14,7 @@ import (
 	"github.com/ai-go-hub/ai-go-admin/internal/infra/cache"
 	"github.com/ai-go-hub/ai-go-admin/internal/infra/config"
 	"github.com/ai-go-hub/ai-go-admin/internal/infra/database"
+	aglog "github.com/ai-go-hub/ai-go-admin/internal/infra/log"
 	"github.com/ai-go-hub/ai-go-admin/internal/infra/queue"
 	_ "github.com/ai-go-hub/ai-go-admin/internal/infra/queue/jobs" // 空白导入注册队列任务处理器
 )
@@ -38,6 +39,9 @@ func Run(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("初始化配置: %w", err)
 	}
 
+	// 初始化结构化日志（须在配置加载之后、其余组件之前）
+	aglog.Init()
+
 	loc, err := time.LoadLocation(config.Get().App.Timezone)
 	if err != nil {
 		return fmt.Errorf("加载时区: %w", err)
@@ -50,10 +54,10 @@ func Run(cmd *cobra.Command, args []string) error {
 	}
 	defer func() {
 		if err := cache.Close(); err != nil {
-			log.Printf("[worker] 关闭缓存资源失败: %v", err)
+			slog.Warn("关闭缓存资源失败", "component", "worker", "error", err)
 		}
 		if err := database.Close(); err != nil {
-			log.Printf("[worker] 关闭数据库连接失败: %v", err)
+			slog.Warn("关闭数据库连接失败", "component", "worker", "error", err)
 		}
 	}()
 
@@ -68,8 +72,8 @@ func Run(cmd *cobra.Command, args []string) error {
 
 	// 收到首个信号后立即恢复默认信号处理，允许二次 Ctrl+C 强退
 	stop()
-	log.Printf("[worker] 收到退出信号，开始优雅关闭")
+	slog.Info("收到退出信号，开始优雅关闭", "component", "worker")
 	queue.Manager().Shutdown()
-	log.Printf("[worker] 优雅关闭完成")
+	slog.Info("优雅关闭完成", "component", "worker")
 	return nil
 }

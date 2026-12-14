@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
+	"log/slog"
 	"net/http"
 	"os/signal"
 	"sync"
@@ -14,6 +14,7 @@ import (
 	"github.com/ai-go-hub/ai-go-admin/internal/infra/cache"
 	"github.com/ai-go-hub/ai-go-admin/internal/infra/config"
 	"github.com/ai-go-hub/ai-go-admin/internal/infra/database"
+	aglog "github.com/ai-go-hub/ai-go-admin/internal/infra/log"
 	"github.com/ai-go-hub/ai-go-admin/internal/infra/queue"
 	_ "github.com/ai-go-hub/ai-go-admin/internal/infra/queue/jobs" // 空白导入注册队列任务处理器
 	"github.com/ai-go-hub/ai-go-admin/internal/infra/token"
@@ -51,6 +52,9 @@ func Run(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("加载时区: %w", err)
 	}
 	time.Local = loc
+
+	// 初始化结构化日志（须在配置加载之后、其余组件之前）
+	aglog.Init()
 
 	// 初始化数据库连接
 	if err := database.Init(); err != nil {
@@ -92,12 +96,23 @@ func Run(cmd *cobra.Command, args []string) error {
 		workerStarted = true
 	}
 
-	engine := gin.Default()
+	engine := gin.New()
 
 	// 配置可信代理
 	if err := engine.SetTrustedProxies(config.Get().Server.TrustedProxies); err != nil {
 		return fmt.Errorf("设置可信代理: %w", err)
 	}
+
+	// 注册请求 ID 中间件（最外层，保证下游日志均可串联 request_id）
+	engine.Use(middleware.RequestID())
+
+	// 注册访问日志中间件（位于 Recovery 外侧，panic 请求亦能记录 5xx）
+	if config.Get().Log.Access {
+		engine.Use(middleware.AccessLog())
+	}
+
+	// 注册 panic 恢复中间件
+	engine.Use(middleware.Recovery())
 
 	// 注册跨域中间件
 	engine.Use(middleware.CORS())
@@ -141,7 +156,7 @@ func Run(cmd *cobra.Command, args []string) error {
 	case <-signalCtx.Done():
 		// 收到首个退出信号后立即恢复默认信号处理，允许二次 Ctrl+C 强制退出
 		stop()
-		log.Printf("[serve] 收到退出信号，开始优雅关闭")
+		slog.Info("收到退出信号，开始优雅关闭", "component", "serve")
 	}
 
 	// 后台任务/队列 worker 与 HTTP 连接 drain 并发执行；asynq 自身会在 ShutdownTimeout 后把未完成任务推回队列。
@@ -160,7 +175,7 @@ func Run(cmd *cobra.Command, args []string) error {
 	if shutdownErr != nil {
 		return fmt.Errorf("关闭 HTTP 服务: %w", shutdownErr)
 	}
-	log.Printf("[serve] 优雅关闭完成")
+	slog.Info("优雅关闭完成", "component", "serve")
 	return nil
 }
 
@@ -202,15 +217,15 @@ func stopBackgroundServices() {
 func closeInfrastructure() {
 	queue.Manager().CloseClient()
 	if err := queueRouter.Close(); err != nil {
-		log.Printf("[serve] 关闭队列监控连接失败: %v", err)
+		slog.Warn("关闭队列监控连接失败", "component", "serve", "error", err)
 	}
 	if err := cache.Close(); err != nil {
-		log.Printf("[serve] 关闭缓存资源失败: %v", err)
+		slog.Warn("关闭缓存资源失败", "component", "serve", "error", err)
 	}
 	if err := token.Close(); err != nil {
-		log.Printf("[serve] 关闭令牌资源失败: %v", err)
+		slog.Warn("关闭令牌资源失败", "component", "serve", "error", err)
 	}
 	if err := database.Close(); err != nil {
-		log.Printf("[serve] 关闭数据库连接失败: %v", err)
+		slog.Warn("关闭数据库连接失败", "component", "serve", "error", err)
 	}
 }

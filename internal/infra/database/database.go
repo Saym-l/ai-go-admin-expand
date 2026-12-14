@@ -2,17 +2,15 @@ package database
 
 import (
 	"fmt"
-	"log"
-	"os"
 	"strings"
 	"time"
 
 	"github.com/ai-go-hub/ai-go-admin/internal/infra/config"
+	aglog "github.com/ai-go-hub/ai-go-admin/internal/infra/log"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
-	"gorm.io/gorm/logger"
 	"gorm.io/gorm/schema"
 	"gorm.io/plugin/dbresolver"
 )
@@ -23,18 +21,9 @@ var db *gorm.DB
 func Init() error {
 	cfg := config.Get().Database
 
-	// 自定义 GORM logger: 忽略 ErrRecordNotFound 日志（仅日志层，程序行为不变）
-	newLogger := logger.New(
-		log.New(os.Stdout, "", log.LstdFlags),
-		logger.Config{
-			SlowThreshold:             200 * time.Millisecond,
-			LogLevel:                  logger.Warn,
-			IgnoreRecordNotFoundError: true,
-			Colorful:                  gin.Mode() == gin.DebugMode,
-		},
-	)
-
-	gormCfg := &gorm.Config{Logger: newLogger}
+	// GORM 日志接入结构化日志体系：SQL 日志经 slog 输出并自动携带 request_id，
+	// 语句级日志在 debug 级别输出（log.level=debug 开启），慢 SQL/执行错误不受级别限制
+	gormCfg := &gorm.Config{Logger: aglog.NewGormLogger(200 * time.Millisecond)}
 	if cfg.Prefix != "" {
 		gormCfg.NamingStrategy = schema.NamingStrategy{
 			TablePrefix: cfg.Prefix,

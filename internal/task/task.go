@@ -10,7 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"hash/fnv"
-	"log"
+	"log/slog"
 	"math"
 	"runtime/debug"
 	"strings"
@@ -206,7 +206,7 @@ func syncCodeJobs(ctx context.Context) error {
 			continue
 		}
 		if row.UpdatedAt != nil && now.Sub(*row.UpdatedAt) < orphanGracePeriod {
-			log.Printf("[task] 发现未在当前实例注册的代码任务 %q，因最近刚更新（可能处于滚动发布窗口）暂不自动禁用", row.Name)
+			slog.Warn("发现未在当前实例注册的代码任务，因最近刚更新（可能处于滚动发布窗口）暂不自动禁用", "component", "task", "name", row.Name)
 			continue
 		}
 		orphans = append(orphans, row.ID)
@@ -216,7 +216,7 @@ func syncCodeJobs(ctx context.Context) error {
 		if err := repo.DisableByIDs(ctx, orphans); err != nil {
 			return fmt.Errorf("禁用已移除的代码任务: %w", err)
 		}
-		log.Printf("[task] %d 个任务已从代码中移除，自动禁用: %v", len(orphans), names)
+		slog.Info("任务已从代码中移除，自动禁用", "component", "task", "count", len(orphans), "names", names)
 	}
 	return nil
 }
@@ -345,7 +345,7 @@ func (s *Scheduler) Start() error {
 	}
 	for i := range tasks {
 		if err := s.SyncTask(&tasks[i]); err != nil {
-			log.Printf("[task] 注册任务 %s(%d) 失败: %v", tasks[i].Name, tasks[i].ID, err)
+			slog.Error("注册任务失败", "component", "task", "name", tasks[i].Name, "id", tasks[i].ID, "error", err)
 		}
 	}
 
@@ -362,7 +362,7 @@ func (s *Scheduler) Start() error {
 	}()
 	s.mu.Unlock()
 
-	log.Printf("[task] 定时任务调度器已启动，加载任务 %d 个", len(tasks))
+	slog.Info("定时任务调度器已启动", "component", "task", "count", len(tasks))
 	return nil
 }
 
@@ -410,13 +410,13 @@ func (s *Scheduler) stop(timeout time.Duration) {
 	case <-done:
 		// 所有任务已自然完成
 	case <-timer.C:
-		log.Printf("[task] 等待任务执行完成超过 %s，取消执行上下文并预留 %s 收尾", waitBudget, grace)
+		slog.Warn("等待任务执行完成超时，取消执行上下文并预留收尾时间", "component", "task", "wait_budget", waitBudget.String(), "grace", grace.String())
 		s.execCancel()
 		graceTimer := time.NewTimer(grace)
 		select {
 		case <-done:
 		case <-graceTimer.C:
-			log.Printf("[task] 仍有任务未响应取消，停止流程继续返回")
+			slog.Warn("仍有任务未响应取消，停止流程继续返回", "component", "task")
 		}
 		graceTimer.Stop()
 	}
@@ -438,7 +438,7 @@ func (s *Scheduler) resyncLoop(interval time.Duration) {
 		select {
 		case <-ticker.C:
 			if err := s.resync(); err != nil && s.execCtx.Err() == nil {
-				log.Printf("[task] 重同步任务失败: %v", err)
+				slog.Error("重同步任务失败", "component", "task", "error", err)
 			}
 		case <-s.stopCh:
 			return
@@ -476,7 +476,7 @@ func (s *Scheduler) resync() error {
 		}
 		entryID, err := s.cron.AddJob(expr, cronEntryJob{s: s, id: id})
 		if err != nil {
-			log.Printf("[task] 重同步注册任务(%d)失败: %v", id, err)
+			slog.Error("重同步注册任务失败", "component", "task", "id", id, "error", err)
 			continue
 		}
 		s.entries[id] = entryInfo{entryID: entryID, cronExpr: expr}
@@ -534,7 +534,7 @@ func (s *Scheduler) removeEntryLocked(id uint) {
 // RunNow 立即执行一次任务（异步，跳过启用状态检查，受进程内防重入与多实例互斥锁双重约束）
 func (s *Scheduler) RunNow(id uint) {
 	if _, loaded := s.runningNow.LoadOrStore(id, struct{}{}); loaded {
-		log.Printf("[task] 任务(%d) 已有手动执行在进行中，忽略重复触发", id)
+		slog.Warn("任务已有手动执行在进行中，忽略重复触发", "component", "task", "id", id)
 		return
 	}
 	go func() {
@@ -570,7 +570,7 @@ func (s *Scheduler) execute(id uint, force bool) {
 	t, err := repo.FindByIDWrite(ctx, id)
 	if err != nil {
 		if ctx.Err() == nil {
-			log.Printf("[task] 查询任务(%d)失败: %v", id, err)
+			slog.Error("查询任务失败", "component", "task", "id", id, "error", err)
 		}
 		return
 	}
@@ -586,13 +586,13 @@ func (s *Scheduler) execute(id uint, force bool) {
 	unlock, locked, err := tryAdvisoryLock(ctx, id)
 	if err != nil {
 		if ctx.Err() == nil {
-			log.Printf("[task] 任务 %s(%d) 获取执行锁失败: %v", t.Name, id, err)
+			slog.Error("任务获取执行锁失败", "component", "task", "name", t.Name, "id", id, "error", err)
 		}
 		return
 	}
 	if !locked {
 		if force {
-			log.Printf("[task] 手动触发任务 %s(%d) 跳过：其它执行正在进行中", t.Name, id)
+			slog.Warn("手动触发任务跳过：其它执行正在进行中", "component", "task", "name", t.Name, "id", id)
 		}
 		return
 	}
@@ -689,10 +689,10 @@ func (s *Scheduler) writeLog(ctx context.Context, logRepo *repoCrontab.CrontabLo
 		CreatedAt:   &now,
 	}
 	if err := logRepo.Save(writeCtx, record); err != nil {
-		log.Printf("[task] 任务 %s(%d) 执行日志入库失败: %v", t.Name, t.ID, err)
+		slog.Error("任务执行日志入库失败", "component", "task", "name", t.Name, "id", t.ID, "error", err)
 	}
 	if err := repo.UpdateLastRunAt(writeCtx, t.ID, startedAt); err != nil {
-		log.Printf("[task] 任务 %s(%d) 更新上次执行时间失败: %v", t.Name, t.ID, err)
+		slog.Error("任务更新上次执行时间失败", "component", "task", "name", t.Name, "id", t.ID, "error", err)
 	}
 }
 
@@ -765,12 +765,12 @@ func tryAdvisoryLock(ctx context.Context, crontabID uint) (unlock func(), locked
 		defer cancel()
 		var released bool
 		if err := conn.QueryRowContext(unlockCtx, "SELECT pg_advisory_unlock($1)", key).Scan(&released); err != nil {
-			log.Printf("[task] 释放任务 %d 执行锁失败，销毁物理连接兜底: %v", crontabID, err)
+			slog.Error("释放任务执行锁失败，销毁物理连接兜底", "component", "task", "id", crontabID, "error", err)
 			discardConn(conn)
 			return
 		}
 		if !released {
-			log.Printf("[task] 任务 %d 执行锁未处于持有状态，销毁物理连接避免异常复用", crontabID)
+			slog.Warn("任务执行锁未处于持有状态，销毁物理连接避免异常复用", "component", "task", "id", crontabID)
 			discardConn(conn)
 			return
 		}

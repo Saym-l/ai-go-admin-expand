@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"context"
 	"io"
-	"log"
+	"log/slog"
 	"mime"
 	"net/http"
 	"strings"
@@ -93,7 +93,7 @@ func AdminLog() gin.HandlerFunc {
 			go func() {
 				defer func() {
 					if rec := recover(); rec != nil {
-						log.Printf("[admin_log] 写入操作日志 panic: %s %v", logURL, rec)
+						slog.Error("写入操作日志 panic", "component", "admin_log", "url", logURL, "error", rec)
 					}
 				}()
 
@@ -118,7 +118,7 @@ func AdminLog() gin.HandlerFunc {
 				}
 
 				if err := repo.Create(context.Background(), &entry, repository.Options{}); err != nil {
-					log.Printf("[admin_log] 写入操作日志失败: %s %v", logURL, err)
+					slog.Error("写入操作日志失败", "component", "admin_log", "url", logURL, "error", err)
 				}
 			}()
 		}()
@@ -149,7 +149,7 @@ func captureRequestBody(r *http.Request) string {
 	body, err := io.ReadAll(io.LimitReader(r.Body, maxBodyLogSize))
 	if err != nil {
 		// 底层流已损坏（断连等），下游读取同样会失败，此处不再回填
-		log.Printf("[admin_log] 读取请求体失败，本次不记录请求数据: %s %v", r.URL.Path, err)
+		slog.Warn("读取请求体失败，本次不记录请求数据", "component", "admin_log", "url", r.URL.Path, "error", err)
 		return ""
 	}
 

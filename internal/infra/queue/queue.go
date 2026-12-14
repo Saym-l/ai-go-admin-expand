@@ -10,7 +10,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
+	"log/slog"
 	"maps"
 	"strings"
 	"sync"
@@ -171,8 +171,8 @@ func (s *Service) StartWorker() error {
 		shutdownTimeout = 10 * time.Second
 	}
 	if opt.PoolSize > 0 && opt.PoolSize < concurrency {
-		log.Printf("[queue] 警告: queue.redis.pool_size(%d) 小于 worker.concurrency(%d)，高并发下可能出现连接池争用",
-			opt.PoolSize, concurrency)
+		slog.Warn("queue.redis.pool_size 小于 worker.concurrency，高并发下可能出现连接池争用",
+			"component", "queue", "pool_size", opt.PoolSize, "concurrency", concurrency)
 	}
 
 	server := asynq.NewServer(opt, asynq.Config{
@@ -184,8 +184,9 @@ func (s *Service) StartWorker() error {
 			maxRetry, _ := asynq.GetMaxRetry(ctx)
 			taskID, _ := asynq.GetTaskID(ctx)
 			qname, _ := asynq.GetQueueName(ctx)
-			log.Printf("[queue] 任务执行失败: id=%s type=%s queue=%s retry=%d/%d err=%v",
-				taskID, task.Type(), qname, retried, maxRetry, err)
+			slog.Error("队列任务执行失败",
+				"component", "queue", "task_id", taskID, "type", task.Type(), "queue", qname,
+				"retry", fmt.Sprintf("%d/%d", retried, maxRetry), "error", err)
 		}),
 	})
 
@@ -218,8 +219,9 @@ func (s *Service) StartWorker() error {
 	s.started = true
 	s.mu.Unlock()
 
-	log.Printf("[queue] worker 启动，并发 %d，队列 %v，停机超时 %s，已注册任务处理器 %d 个",
-		concurrency, queues, shutdownTimeout, n)
+	slog.Info("队列 worker 启动",
+		"component", "queue", "concurrency", concurrency, "queues", queues,
+		"shutdown_timeout", shutdownTimeout.String(), "handlers", n)
 	return nil
 }
 

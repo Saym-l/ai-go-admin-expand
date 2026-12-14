@@ -3,7 +3,7 @@ package router
 import (
 	"errors"
 	"io/fs"
-	"log"
+	"log/slog"
 	"net/http"
 	"os"
 	"strings"
@@ -39,7 +39,7 @@ func init() {
 
 		// 自定义上传文件的存储路径后，或许不能再为其提供静态服务
 		if prefix := config.Get().Upload.URLPrefix; prefix != "" && !strings.HasPrefix(prefix, "/static") {
-			log.Printf("[warn] upload.url_prefix=%q 不在 /static 目录下，请自建服务并配置 cdn.url，否则该上传文件无法访问", prefix)
+			slog.Warn("upload.url_prefix 不在 /static 目录下，请自建服务并配置 cdn.url，否则该上传文件无法访问", "url_prefix", prefix)
 		}
 	})
 }

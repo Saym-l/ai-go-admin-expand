@@ -163,6 +163,23 @@ type CronConfig struct {
 	Timeout int `mapstructure:"timeout"`
 }
 
+// 日志文件输出配置
+type LogFileConfig struct {
+	Enabled    bool   `mapstructure:"enabled"`
+	Path       string `mapstructure:"path"`
+	MaxSize    int    `mapstructure:"max_size"`
+	MaxBackups int    `mapstructure:"max_backups"`
+	MaxAge     int    `mapstructure:"max_age"`
+}
+
+// 日志配置
+type LogConfig struct {
+	Level  string        `mapstructure:"level"`
+	Format string        `mapstructure:"format"`
+	Access bool          `mapstructure:"access"`
+	File   LogFileConfig `mapstructure:"file"`
+}
+
 // 接口节流配置
 type ThrottleConfig struct {
 	Enabled            bool                `mapstructure:"enabled"`
@@ -192,6 +209,7 @@ type Config struct {
 	Cache    CacheConfig
 	Queue    QueueConfig
 	Cron     CronConfig
+	Log      LogConfig
 }
 
 var (
@@ -374,6 +392,31 @@ func validateLoadedConfig(cfg *Config) error {
 
 	if cfg.Cron.Timeout < 0 || cfg.Cron.Timeout > math.MaxInt32 {
 		add(fmt.Errorf("cron.timeout 必须在 0-%d 之间", math.MaxInt32))
+	}
+
+	switch strings.ToLower(cfg.Log.Level) {
+	case "", "debug", "info", "warn", "error":
+	default:
+		add(fmt.Errorf("log.level 仅支持 debug|info|warn|error，当前为 %q", cfg.Log.Level))
+	}
+	switch strings.ToLower(cfg.Log.Format) {
+	case "", "text", "json":
+	default:
+		add(fmt.Errorf("log.format 仅支持 text|json，当前为 %q", cfg.Log.Format))
+	}
+	if cfg.Log.File.Enabled {
+		if strings.TrimSpace(cfg.Log.File.Path) == "" {
+			add(fmt.Errorf("log.file.path 启用文件输出时不能为空"))
+		}
+		if cfg.Log.File.MaxSize < 0 {
+			add(fmt.Errorf("log.file.max_size 不能为负数"))
+		}
+		if cfg.Log.File.MaxBackups < 0 {
+			add(fmt.Errorf("log.file.max_backups 不能为负数"))
+		}
+		if cfg.Log.File.MaxAge < 0 {
+			add(fmt.Errorf("log.file.max_age 不能为负数"))
+		}
 	}
 
 	return errors.Join(errs...)
