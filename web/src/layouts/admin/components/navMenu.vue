@@ -145,6 +145,7 @@
 
 <script lang="ts" setup>
 import { clearCache, logout } from '@/api/admin/index'
+import { resetAdminSession } from '@/utils/session'
 import { langNames, setLang } from '@/lang'
 import router from '@/router'
 import { useAdminInfo } from '@/stores/adminInfo'
@@ -203,7 +204,7 @@ const onAdminInfo = () => {
 
 const onLogout = () => {
     logout().then(() => {
-        Local.remove(ADMIN_INFO)
+        resetAdminSession()
         router.go(0)
     })
 }

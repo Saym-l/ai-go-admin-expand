@@ -36,6 +36,7 @@ type Options struct {
 	Wheres           []WhereGroup         // 查询条件组，用于构建 WhereScopes，然后传递给仓储层的 Scopes 方法
 	SortField        string               // 排序字段，用于构建 OrderScope
 	SortOrder        string               // 排序方式
+	SortableFields   []string             // 允许作为拖拽排序权重列的字段白名单，空时默认仅允许 weigh
 	Page             int                  // 页码，用于构建 PaginateScope
 	Limit            int                  // 每页条数
 	Selector         bool                 // 是否为来自选择器的查询
@@ -121,6 +122,13 @@ func (s *Service[T]) Sort(ctx context.Context, opts Options, move, target, direc
 	if exists, _ := s.repo.FieldExists(weighField); !exists {
 		return errors.New("排序字段错误")
 	}
+	allowedSortFields := opts.SortableFields
+	if len(allowedSortFields) == 0 {
+		allowedSortFields = []string{"weigh"}
+	}
+	if !slices.Contains(allowedSortFields, weighField) {
+		return errors.New("排序字段不允许")
+	}
 
 	move = strings.TrimSpace(move)
 	target = strings.TrimSpace(target)
@@ -129,6 +137,16 @@ func (s *Service[T]) Sort(ctx context.Context, opts Options, move, target, direc
 	}
 
 	db := s.repo.DB().WithContext(ctx)
+
+	// 基准权重以数据库当前值为准，不信任客户端提交的 weigh，避免借排序接口篡改任意行权重
+	var targetWeights []int64
+	if err := db.Model(new(T)).Where(pkField+" = ?", target).Limit(1).Pluck(weighField, &targetWeights).Error; err != nil {
+		return err
+	}
+	if len(targetWeights) == 0 {
+		return errors.New("目标行不存在")
+	}
+	weigh = targetWeights[0]
 
 	// 波及行权重变化方向
 	// 用户排序方式 asc （权重值小的在前）: 向上拖 → 波及行权重 +1；向下拖 → 波及行权重 -1
@@ -302,6 +320,15 @@ func BuildPaginateScope(page, limit int) func(*gorm.Statement) {
 	}
 	if limit < 1 {
 		limit = 10
+	}
+	// 限制单页上限，防止恶意 limit 造成全表读取；同时避免 page*limit 整数溢出
+	const maxLimit = 200
+	if limit > maxLimit {
+		limit = maxLimit
+	}
+	maxPage := int((1<<63-1)/int64(limit)) - 1
+	if page > maxPage {
+		page = maxPage
 	}
 	offset := (page - 1) * limit
 	return func(stmt *gorm.Statement) {

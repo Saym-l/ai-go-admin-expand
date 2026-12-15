@@ -180,6 +180,41 @@ func TestRenderEmpty(t *testing.T) {
 	}
 }
 
+func TestBuildCycleDoesNotCreateCircularChildren(t *testing.T) {
+	data := []map[string]any{
+		{"id": 1, "pid": 2, "title": "A"},
+		{"id": 2, "pid": 1, "title": "B"},
+	}
+	got := Build(data, "id", "pid", "children")
+	if len(got) != 2 {
+		t.Fatalf("Build 环形数据根节点数 = %d, want 2", len(got))
+	}
+	for _, item := range got {
+		if children, ok := item["children"].([]map[string]any); ok && len(children) > 0 {
+			t.Fatalf("环形数据不应挂接 children: %+v", item)
+		}
+	}
+}
+
+func TestRenderCycleTerminates(t *testing.T) {
+	data := []map[string]any{
+		{"id": 1, "pid": 2, "title": "A"},
+		{"id": 2, "pid": 1, "title": "B"},
+	}
+	got := Render(data, "id", "pid", "title")
+	if len(got) != len(data) {
+		t.Fatalf("Render 环形数据行数 = %d, want %d", len(got), len(data))
+	}
+}
+
+func TestRenderNonStringTitleDoesNotPanic(t *testing.T) {
+	data := []map[string]any{{"id": 1, "pid": 0, "title": 123}}
+	got := Render(data, "id", "pid", "title")
+	if len(got) != 1 {
+		t.Fatalf("Render 行数 = %d, want 1", len(got))
+	}
+}
+
 // ==================== bench ====================
 
 type benchRule struct {

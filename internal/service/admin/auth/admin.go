@@ -8,8 +8,10 @@ import (
 	"strconv"
 
 	"github.com/ai-go-hub/ai-go-admin/internal/infra/permission"
+	"github.com/ai-go-hub/ai-go-admin/internal/infra/token"
 	"github.com/ai-go-hub/ai-go-admin/internal/kit/bindx"
 	"github.com/ai-go-hub/ai-go-admin/internal/model"
+	"github.com/ai-go-hub/ai-go-admin/internal/repository"
 	repoAdmin "github.com/ai-go-hub/ai-go-admin/internal/repository/admin"
 	"github.com/ai-go-hub/ai-go-admin/internal/service"
 
@@ -29,6 +31,56 @@ func NewAuthAdminService(repo *repoAdmin.AdminRepository) *AuthAdminService {
 		IService: service.NewService(repo),
 		repo:     repo,
 	}
+}
+
+// Get 覆写通用详情方法：非超管只能读取可见分组内的管理员，无分组账号仅超管可见
+func (s *AuthAdminService) Get(ctx context.Context, opts service.Options) (*model.Admin, error) {
+	pk, err := strconv.ParseUint(opts.PrimaryKeyValue, 10, 32)
+	if err != nil {
+		return nil, errors.New("主键值错误")
+	}
+	if err := s.ensureTargetsVisible(ctx, []uint{uint(pk)}, opts); err != nil {
+		return nil, err
+	}
+	return s.IService.Get(ctx, opts)
+}
+
+// UpdateProfile 更新个人资料白名单字段；修改密码时校验原密码并吊销旧会话
+func (s *AuthAdminService) UpdateProfile(ctx context.Context, tri *bindx.Tri[model.Admin], opts service.Options, oldPassword string) error {
+	pk, err := strconv.ParseUint(opts.PrimaryKeyValue, 10, 32)
+	if err != nil {
+		return errors.New("主键值错误")
+	}
+	delete(tri.Map, "old_password")
+
+	passwordChanged := tri.Model.Password != ""
+	if passwordChanged {
+		if oldPassword == "" {
+			return errors.New("原密码不能为空")
+		}
+		current, err := s.repo.Get(ctx, repository.Options{PrimaryKeyValue: opts.PrimaryKeyValue})
+		if err != nil {
+			return err
+		}
+		if bcrypt.CompareHashAndPassword([]byte(current.Password), []byte(oldPassword)) != nil {
+			return errors.New("原密码错误")
+		}
+		hashed, err := bcrypt.GenerateFromPassword([]byte(tri.Model.Password), bcrypt.DefaultCost)
+		if err != nil {
+			return fmt.Errorf("密码加密失败: %w", err)
+		}
+		tri.Map["password"] = string(hashed)
+	} else {
+		delete(tri.Map, "password")
+	}
+
+	if err := s.IService.Update(ctx, tri, opts); err != nil {
+		return err
+	}
+	if passwordChanged {
+		return token.Manager().Clear(ctx, uint(pk), token.TypeAdminLogin)
+	}
+	return nil
 }
 
 // Create 覆写通用创建方法: 校验用户名唯一 + 加密密码 + 校验分组权限
@@ -119,9 +171,17 @@ func (s *AuthAdminService) Update(ctx context.Context, tri *bindx.Tri[model.Admi
 
 	// 替换分组关联
 	if accesses != nil {
-		return s.repo.ReplaceGroupAccesses(ctx, uint(pk), accesses)
+		if err := s.repo.ReplaceGroupAccesses(ctx, uint(pk), accesses); err != nil {
+			return err
+		}
 	}
 
+	// 改密或禁用后立即吊销目标账号既有会话，避免长有效期 Token 继续可用
+	if tri.Map["password"] != nil || tri.Map["status"] == "disable" {
+		if err := token.Manager().Clear(ctx, uint(pk), token.TypeAdminLogin); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -162,7 +222,15 @@ func (s *AuthAdminService) Delete(ctx context.Context, opts service.Options) err
 		}
 	}
 
-	return s.IService.Delete(ctx, opts)
+	if err := s.IService.Delete(ctx, opts); err != nil {
+		return err
+	}
+	for _, uid := range uids {
+		if err := token.Manager().Clear(ctx, uid, token.TypeAdminLogin); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // ensureTargetsVisible 校验目标管理员的分组规则是否全部在操作者可见范围内
@@ -190,13 +258,18 @@ func (s *AuthAdminService) ensureTargetsVisible(ctx context.Context, uids []uint
 		visibleSet[id] = struct{}{}
 	}
 
-	targetGroupIDs, err := s.repo.GroupIDsByUIDs(ctx, uids)
-	if err != nil {
-		return err
-	}
-	for _, gid := range targetGroupIDs {
-		if _, ok := visibleSet[gid]; !ok {
+	for _, uid := range uids {
+		targetGroupIDs, err := s.repo.GroupIDsByUIDs(ctx, []uint{uid})
+		if err != nil {
+			return err
+		}
+		if len(targetGroupIDs) == 0 {
 			return errors.New("无权操作该管理员")
+		}
+		for _, gid := range targetGroupIDs {
+			if _, ok := visibleSet[gid]; !ok {
+				return errors.New("无权操作该管理员")
+			}
 		}
 	}
 	return nil
@@ -261,6 +334,11 @@ func (s *AuthAdminService) visibilityWheres(ctx context.Context, adminID uint) (
 	if err != nil {
 		return nil, err
 	}
+	noGroupUIDs, err := s.repo.UIDsWithoutAnyGroup(ctx)
+	if err != nil {
+		return nil, err
+	}
+	excludedUIDs = append(excludedUIDs, noGroupUIDs...)
 	if len(excludedUIDs) == 0 {
 		return nil, nil
 	}

@@ -4,6 +4,7 @@ import (
 	"strconv"
 
 	"github.com/ai-go-hub/ai-go-admin/internal/handler"
+	"github.com/ai-go-hub/ai-go-admin/internal/infra/config"
 	"github.com/ai-go-hub/ai-go-admin/internal/infra/mail"
 	"github.com/ai-go-hub/ai-go-admin/internal/kit/httpx"
 	"github.com/ai-go-hub/ai-go-admin/internal/middleware"
@@ -137,12 +138,13 @@ func (h *ConfigHandler) SendTestMail(c *gin.Context) {
 	}
 
 	err = mail.SendWithConfig(c.Request.Context(), mail.SMTPConfig{
-		Host:         req.SMTPServer,
-		Port:         port,
-		User:         req.SMTPUser,
-		Pass:         req.SMTPPass,
-		Sender:       req.SMTPSenderMail,
-		Verification: req.SMTPVerify,
+		Host:                req.SMTPServer,
+		Port:                port,
+		User:                req.SMTPUser,
+		Pass:                req.SMTPPass,
+		Sender:              req.SMTPSenderMail,
+		Verification:        req.SMTPVerify,
+		AllowPrivateNetwork: config.Get().Security.AllowPrivateNetwork,
 	}, mail.Message{
 		To:      req.TestMail,
 		Subject: "这是一封测试邮件 - " + req.Name,
@@ -150,7 +152,7 @@ func (h *ConfigHandler) SendTestMail(c *gin.Context) {
 		HTML:    false,
 	})
 	if err != nil {
-		httpx.Fail(c, httpx.WithMessage("邮件发送失败: "+err.Error()))
+		httpx.Fail(c, httpx.WithMessage("邮件发送失败，请检查 SMTP 配置"))
 		return
 	}
 	httpx.Success(c, httpx.WithMessage("测试邮件发送成功~"))

@@ -228,6 +228,65 @@ func LastDirName(path string) string {
 	return path
 }
 
+// ValidateGeneratedPath 校验生成路径必须严格位于对应生成目录内，禁止绝对路径与 .. 逃逸
+func ValidateGeneratedPath(typ, path string) error {
+	base, ok := GenBaseDir[typ]
+	if !ok {
+		return errors.New("未知生成文件类型")
+	}
+	clean := filepath.ToSlash(filepath.Clean(strings.ReplaceAll(path, `\`, `/`)))
+	if filepath.IsAbs(clean) || clean == ".." || strings.HasPrefix(clean, "../") {
+		return errors.New("生成文件路径越界: " + typ)
+	}
+	if clean != base && !strings.HasPrefix(clean, base+"/") {
+		return errors.New("生成文件路径不在允许目录内: " + typ)
+	}
+	if typ == "views" || typ == "lang" {
+		if strings.HasSuffix(clean, ".go") || strings.HasSuffix(clean, ".yaml") {
+			return errors.New("生成目录路径形态错误: " + typ)
+		}
+	} else if !strings.HasSuffix(clean, ".go") {
+		return errors.New("生成文件必须是 .go 文件: " + typ)
+	}
+	return nil
+}
+
+// ValidateGenerateFiles 校验 CRUD 请求中的全部生成路径
+func ValidateGenerateFiles(table dto.CRUDTable) error {
+	for typ, path := range map[string]string{
+		"model":      table.ModelFile,
+		"handler":    table.HandlerFile,
+		"service":    table.ServiceFile,
+		"repository": table.RepositoryFile,
+		"router":     table.RouterFile,
+		"views":      table.WebViewsDir,
+	} {
+		if err := ValidateGeneratedPath(typ, path); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ValidateRoutePath 校验生成的菜单/权限路径，避免注入异常字符
+func ValidateRoutePath(path string) error {
+	if path == "" || strings.HasPrefix(path, "/") || strings.HasSuffix(path, "/") || strings.Contains(path, "..") {
+		return errors.New("路由路径不合法")
+	}
+	for _, seg := range strings.Split(path, "/") {
+		if seg == "" {
+			return errors.New("路由路径不合法")
+		}
+		for _, r := range seg {
+			if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_' || r == '-' {
+				continue
+			}
+			return errors.New("路由路径包含非法字符")
+		}
+	}
+	return nil
+}
+
 // WriteGeneratedFile 将内容写入项目内的生成文件（自动创建目录），Go 文件写入后自动执行 go fmt
 func WriteGeneratedFile(relPath, content string) error {
 	path, ok := filesystem.AbsInProject(relPath)

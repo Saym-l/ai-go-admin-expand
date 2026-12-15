@@ -86,20 +86,27 @@ const cascaderProps = {
 
         lastLazy.key = key
         lastLazy.value = stringVal
-        lastLazy.pending = getArea(pathValues as number[]).then((res) => {
-            const items = res.data.data || []
+        lastLazy.pending = getArea(pathValues as number[])
+            .then((res) => {
+                const items = res.data.data || []
 
-            const nodes = items.map((item: AnyObj) => ({
-                value: item.id,
-                label: item.name,
-                leaf: level >= leafMaxLevel.value,
-            }))
+                const nodes = items.map((item: AnyObj) => ({
+                    value: item.id,
+                    label: item.name,
+                    leaf: level >= leafMaxLevel.value,
+                }))
 
-            lastLazy.nodes = nodes
-            lastLazy.pending = null
-            setCache(level, key, nodes)
-            resolve(nodes)
-        })
+                lastLazy.nodes = nodes
+                lastLazy.pending = null
+                setCache(level, key, nodes)
+                resolve(nodes)
+            })
+            .catch(() => {
+                // 请求失败必须结束 lazyLoad，并清空 key 允许下次重试，避免级联选择器永久 loading
+                lastLazy.key = ''
+                lastLazy.pending = null
+                resolve([])
+            })
     },
 }
 

@@ -24,6 +24,7 @@ import (
 	"github.com/ai-go-hub/ai-go-admin/internal/infra/config"
 	"github.com/ai-go-hub/ai-go-admin/internal/infra/permission"
 	"github.com/ai-go-hub/ai-go-admin/internal/infra/queue"
+	"github.com/ai-go-hub/ai-go-admin/internal/infra/token"
 	"github.com/ai-go-hub/ai-go-admin/internal/kit/httpx"
 	"github.com/ai-go-hub/ai-go-admin/internal/middleware"
 	"github.com/ai-go-hub/ai-go-admin/internal/router/registry"
@@ -40,8 +41,8 @@ const (
 
 // monSession 存入缓存的队列监控短期会话，与主登录令牌联动
 type monSession struct {
-	AdminID   uint   `json:"admin_id"`
-	MainToken string `json:"main_token"`
+	AdminID       uint   `json:"admin_id"`
+	MainTokenHash string `json:"main_token_hash"`
 }
 
 // zhCNJS 汉化注入脚本：asynqmon 无多语言机制，
@@ -127,8 +128,8 @@ func createSessionHandler(cookiePath string) gin.HandlerFunc {
 		rawSess := hex.EncodeToString(rawBytes)
 
 		sess := monSession{
-			AdminID:   admin.ID,
-			MainToken: admin.Token,
+			AdminID:       admin.ID,
+			MainTokenHash: token.Hash(admin.Token),
 		}
 		if err := cache.Set(c.Request.Context(), monSessionKey(rawSess), sess, monSessionTTL); err != nil {
 			httpx.Fail(c, httpx.WithCode(http.StatusInternalServerError), httpx.WithMessage("保存监控会话失败"))
@@ -255,8 +256,8 @@ func cookieAuth(cookiePath string, sessionPath string) gin.HandlerFunc {
 		}
 
 		if rawSess, err := c.Cookie(middleware.QueueMonCookieName); err == nil && rawSess != "" {
-			if sess, ok, err := cache.Get[monSession](c.Request.Context(), monSessionKey(rawSess)); err == nil && ok && sess.MainToken != "" {
-				if adminSession, _ := middleware.ValidateAdminToken(c, sess.MainToken); adminSession != nil && adminSession.ID == sess.AdminID {
+			if sess, ok, err := cache.Get[monSession](c.Request.Context(), monSessionKey(rawSess)); err == nil && ok && sess.MainTokenHash != "" {
+				if adminSession, _ := middleware.ValidateAdminTokenHashed(c, sess.MainTokenHash); adminSession != nil && adminSession.ID == sess.AdminID {
 					allowed, permErr := permission.New().Check(c.Request.Context(), adminSession.ID, []string{monPermRule}, "AND")
 					if permErr != nil {
 						c.Header("Cache-Control", "no-store")

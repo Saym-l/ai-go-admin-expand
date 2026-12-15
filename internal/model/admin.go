@@ -169,12 +169,8 @@ func (l *AdminLog) BeforeCreate(tx *gorm.DB) error {
 		return nil
 	}
 
-	// 脱敏敏感字段
-	for key := range data {
-		if isSensitiveLogField(key) {
-			data[key] = "******"
-		}
-	}
+	// 递归脱敏敏感字段（覆盖嵌套对象、数组、驼峰命名，以及 name/value 形式的敏感配置）
+	maskSensitiveLogValue(data, "")
 
 	// 登录日志: 从请求体中提取 username 填充到 Username 字段
 	if strings.HasSuffix(l.URL, "/login") {
@@ -194,6 +190,29 @@ func (l *AdminLog) BeforeCreate(tx *gorm.DB) error {
 	return nil
 }
 
+// maskSensitiveLogValue 递归脱敏 map/slice 中的敏感字段
+func maskSensitiveLogValue(v any, parentKey string) {
+	switch val := v.(type) {
+	case map[string]any:
+		if name, _ := val["name"].(string); isSensitiveLogField(name) {
+			if _, ok := val["value"]; ok {
+				val["value"] = "******"
+			}
+		}
+		for key, child := range val {
+			if isSensitiveLogField(key) {
+				val[key] = "******"
+				continue
+			}
+			maskSensitiveLogValue(child, key)
+		}
+	case []any:
+		for _, child := range val {
+			maskSensitiveLogValue(child, parentKey)
+		}
+	}
+}
+
 // isSensitiveLogField 判断日志字段是否需要脱敏
 func isSensitiveLogField(field string) bool {
 	name := strings.ToLower(strings.TrimSpace(field))
@@ -202,10 +221,15 @@ func isSensitiveLogField(field string) bool {
 		return true
 	}
 	return strings.HasSuffix(name, "_key") ||
+		strings.HasSuffix(name, "key") ||
 		strings.HasSuffix(name, "_secret") ||
+		strings.HasSuffix(name, "secret") ||
 		strings.HasSuffix(name, "_password") ||
+		strings.HasSuffix(name, "password") ||
 		strings.HasSuffix(name, "_pass") ||
-		strings.HasSuffix(name, "_token")
+		strings.HasSuffix(name, "pass") ||
+		strings.HasSuffix(name, "_token") ||
+		strings.HasSuffix(name, "token")
 }
 
 // LoginLog 登录日志模型

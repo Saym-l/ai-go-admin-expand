@@ -36,6 +36,8 @@ const state = reactive({
     autoMenuCollapseLock: false,
 })
 
+useEventListener(window, 'resize', setNavTabsWidth)
+
 onMounted(() => {
     if (!adminInfo.token) {
         return router.push({ name: 'admin/login' })
@@ -43,11 +45,9 @@ onMounted(() => {
 
     init()
     setNavTabsWidth()
-    useEventListener(window, 'resize', setNavTabsWidth)
 })
 onBeforeMount(() => {
     onAdaptiveLayout()
-    useEventListener(window, 'resize', onAdaptiveLayout)
 })
 
 /**
@@ -73,11 +73,19 @@ const init = () => {
 
             // 预跳转到上次路径
             if (route.params.to) {
-                const lastRoute = JSON.parse(route.params.to as string)
-                if (lastRoute.path != adminBaseRoutePath) {
-                    let query = !isEmpty(lastRoute.query) ? lastRoute.query : {}
-                    router.push({ path: lastRoute.path, query: query })
-                    return
+                try {
+                    const lastRoute = JSON.parse(route.params.to as string)
+                    if (
+                        typeof lastRoute.path == 'string' &&
+                        lastRoute.path.startsWith(adminBaseRoutePath + '/') &&
+                        lastRoute.path != adminBaseRoutePath
+                    ) {
+                        let query = !isEmpty(lastRoute.query) ? lastRoute.query : {}
+                        router.push({ path: lastRoute.path, query: query })
+                        return
+                    }
+                } catch {
+                    // 非法回跳参数直接忽略
                 }
             }
 
@@ -118,4 +126,6 @@ const onAdaptiveLayout = () => {
         config.setLayoutValue('shrink', false)
     }
 }
+
+useEventListener(window, 'resize', onAdaptiveLayout)
 </script>

@@ -4,7 +4,7 @@
 
 ## 技术栈
 
-后端：Go1.25 + Gin + GORM + PostgreSQL
+后端：Go1.27 + Gin + GORM + PostgreSQL
 前端：Vue3 + Element Plus + TypeScript + Vite + Pinia + Axios
 
 ## 回答偏好

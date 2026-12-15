@@ -580,10 +580,12 @@ import { cloneDeep, isEmpty, range } from 'lodash-es'
 import pluralize from 'pluralize-esm'
 import type { SortableEvent } from 'sortablejs'
 import Sortable from 'sortablejs'
-import { nextTick, onMounted, reactive, useTemplateRef } from 'vue'
+import { nextTick, onBeforeUnmount, onMounted, reactive, useTemplateRef } from 'vue'
 import { useI18n } from 'vue-i18n'
 
-let pingTimer: number
+let pingTimer: number | undefined
+let designSortable: Sortable | null = null
+const tabSortables: Sortable[] = []
 let nameRepeatCount = 1
 const { t } = useI18n()
 const formRef = useTemplateRef('formRef')
@@ -1369,7 +1371,7 @@ const autoRenameRepeatField = (fieldName: string) => {
 
 onMounted(() => {
     loadData()
-    const sortable = Sortable.create(designWindowRef.value!, {
+    designSortable = Sortable.create(designWindowRef.value!, {
         group: 'design-field',
         animation: 200,
         filter: '.design-field-empty',
@@ -1425,7 +1427,7 @@ onMounted(() => {
             }
             evt.item.remove()
             nextTick(() => {
-                sortable.sort(range(state.fields.length).map((value) => value.toString()))
+                designSortable?.sort(range(state.fields.length).map((value) => value.toString()))
             })
         },
         onEnd: (evt) => {
@@ -1434,30 +1436,32 @@ onMounted(() => {
             state.fields.splice(evt.newIndex!, 0, temp)
 
             nextTick(() => {
-                sortable.sort(range(state.fields.length).map((value) => value.toString()))
+                designSortable?.sort(range(state.fields.length).map((value) => value.toString()))
             })
         },
     })
 
     tabsRefs.value.forEach((item, index) => {
-        Sortable.create(item, {
-            sort: false,
-            group: {
-                name: 'design-field',
-                pull: 'clone',
-                put: false,
-            },
-            animation: 200,
-            setData: (dataTransfer) => {
-                dataTransfer.setData('name', Object.keys(fieldItem)[index])
-            },
-            onStart: () => {
-                state.draggingField = true
-            },
-            onEnd: () => {
-                state.draggingField = false
-            },
-        })
+        tabSortables.push(
+            Sortable.create(item, {
+                sort: false,
+                group: {
+                    name: 'design-field',
+                    pull: 'clone',
+                    put: false,
+                },
+                animation: 200,
+                setData: (dataTransfer) => {
+                    dataTransfer.setData('name', Object.keys(fieldItem)[index])
+                },
+                onStart: () => {
+                    state.draggingField = true
+                },
+                onEnd: () => {
+                    state.draggingField = false
+                },
+            })
+        )
     })
 })
 
@@ -1760,6 +1764,16 @@ const getTableDesignTimelineType = (type: TableDesignChangeType): TimelineItemPr
     }
     return timeline as TimelineItemProps['type']
 }
+
+onBeforeUnmount(() => {
+    clearInterval(pingTimer)
+    designSortable?.destroy()
+    designSortable = null
+    for (const item of tabSortables) {
+        item.destroy()
+    }
+    tabSortables.length = 0
+})
 </script>
 
 <style scoped lang="scss">

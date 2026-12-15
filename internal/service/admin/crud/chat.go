@@ -10,9 +10,12 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/ai-go-hub/ai-go-admin/internal/dto"
+	"github.com/ai-go-hub/ai-go-admin/internal/infra/config"
+	"github.com/ai-go-hub/ai-go-admin/pkg/netx"
 )
 
 // 上游流式请求配置
@@ -31,10 +34,22 @@ var streamHTTPClient = &http.Client{
 		DialContext: (&net.Dialer{
 			Timeout:   10 * time.Second,
 			KeepAlive: 30 * time.Second,
+			Control: func(_, address string, _ syscall.RawConn) error {
+				return netx.CheckAddress(address, config.Get().Security.AllowPrivateNetwork)
+			},
 		}).DialContext,
 		ResponseHeaderTimeout: 30 * time.Second,
 		TLSHandshakeTimeout:   10 * time.Second,
 		IdleConnTimeout:       90 * time.Second,
+	},
+	CheckRedirect: func(req *http.Request, via []*http.Request) error {
+		if len(via) >= 3 {
+			return errors.New("重定向次数过多")
+		}
+		if req.URL.Scheme != "https" && req.URL.Scheme != "http" {
+			return errors.New("重定向协议不允许")
+		}
+		return nil
 	},
 }
 
@@ -50,6 +65,9 @@ func (s *Service) Stream(ctx context.Context, req *dto.ChatRequest) (io.ReadClos
 	url := strings.TrimSpace(cfg["ai_api_url"])
 	if url == "" {
 		return nil, errors.New("系统配置 > AI 配置的 API URL 未配置")
+	}
+	if !strings.HasPrefix(url, "https://") && !strings.HasPrefix(url, "http://") {
+		return nil, errors.New("AI API URL 协议仅支持 http/https")
 	}
 	key := cfg["ai_api_key"]
 	if key == "" {
@@ -85,8 +103,8 @@ func (s *Service) Stream(ctx context.Context, req *dto.ChatRequest) (io.ReadClos
 	}
 	if resp.StatusCode != http.StatusOK {
 		defer resp.Body.Close()
-		b, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		return nil, fmt.Errorf("上游接口错误 %d: %s", resp.StatusCode, strings.TrimSpace(string(b)))
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+		return nil, fmt.Errorf("上游接口错误 %d", resp.StatusCode)
 	}
 	return resp.Body, nil
 }

@@ -31,6 +31,11 @@ jobs:
       - name: Download dependencies
         run: go mod download
 
+      - name: Check go mod tidy
+        run: |
+          go mod tidy
+          git diff --exit-code -- go.mod go.sum
+
       - name: Check formatting
         run: |
           files=$(gofmt -l .)
@@ -44,7 +49,7 @@ jobs:
         run: go vet ./...
 
       - name: Test
-        run: go test ./...
+        run: go test -race ./...
 
   frontend:
     name: Frontend

@@ -30,8 +30,27 @@ func NewAuthAdminRuleService(repo *repoAuth.AdminRuleRepository) *AuthAdminRuleS
 	}
 }
 
+// ensureSuper 权限规则属于全局安全模型，写操作仅允许超级管理员执行
+func (s *AuthAdminRuleService) ensureSuper(ctx context.Context, opts service.Options) error {
+	session, err := sessionFrom(opts)
+	if err != nil {
+		return err
+	}
+	super, err := permission.New().IsSuperAdmin(ctx, session.ID)
+	if err != nil {
+		return err
+	}
+	if !super {
+		return errors.New("仅超级管理员可维护权限规则")
+	}
+	return nil
+}
+
 // Create 覆写通用创建方法: 增加服务层校验
 func (s *AuthAdminRuleService) Create(ctx context.Context, tri *bindx.Tri[model.AdminRule], opts service.Options) error {
+	if err := s.ensureSuper(ctx, opts); err != nil {
+		return err
+	}
 	if err := s.validateRule(ctx, &tri.Model, opts.PrimaryKeyValue); err != nil {
 		return err
 	}
@@ -40,14 +59,29 @@ func (s *AuthAdminRuleService) Create(ctx context.Context, tri *bindx.Tri[model.
 
 // Update 覆写通用更新方法: 增加服务层校验
 func (s *AuthAdminRuleService) Update(ctx context.Context, tri *bindx.Tri[model.AdminRule], opts service.Options) error {
+	if err := s.ensureSuper(ctx, opts); err != nil {
+		return err
+	}
 	if err := s.validateRule(ctx, &tri.Model, opts.PrimaryKeyValue); err != nil {
 		return err
+	}
+	if util.PtrNotZero(tri.Model.Pid) && opts.PrimaryKeyValue != "" {
+		pk, err := strconv.ParseUint(opts.PrimaryKeyValue, 10, 32)
+		if err != nil {
+			return errors.New("主键值错误")
+		}
+		if err := s.ensurePidNotDescendant(ctx, uint(pk), *tri.Model.Pid); err != nil {
+			return err
+		}
 	}
 	return s.IService.Update(ctx, tri, opts)
 }
 
 // Delete 覆写通用删除方法: 校验被删规则没有游离的子级
 func (s *AuthAdminRuleService) Delete(ctx context.Context, opts service.Options) error {
+	if err := s.ensureSuper(ctx, opts); err != nil {
+		return err
+	}
 	if len(opts.PrimaryKeyValues) == 0 {
 		return errors.New("请选择要删除的记录")
 	}
@@ -150,6 +184,36 @@ func (s *AuthAdminRuleService) Count(ctx context.Context, opts service.Options) 
 	}
 
 	return int64(len(rules)), nil
+}
+
+// ensurePidNotDescendant 校验新的 pid 不是当前规则的后代规则，避免形成环
+func (s *AuthAdminRuleService) ensurePidNotDescendant(ctx context.Context, pk uint, pid uint) error {
+	all, err := s.repo.FindAll(ctx)
+	if err != nil {
+		return err
+	}
+	childrenMap := make(map[uint][]uint, len(all))
+	for _, rule := range all {
+		if util.FromPtr(rule.Pid) == 0 {
+			continue
+		}
+		childrenMap[*rule.Pid] = append(childrenMap[*rule.Pid], rule.ID)
+	}
+	stack := append([]uint{}, childrenMap[pk]...)
+	seen := make(map[uint]struct{}, len(all))
+	for len(stack) > 0 {
+		id := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		if id == pid {
+			return errors.New("上级规则不能是当前规则的下级")
+		}
+		stack = append(stack, childrenMap[id]...)
+	}
+	return nil
 }
 
 // validateRule 校验规则字段、名称与上级规则

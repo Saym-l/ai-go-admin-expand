@@ -156,7 +156,18 @@ func (m *Memory) evictOverflow() {
 	if m.maxEntries <= 0 || len(m.items) <= m.maxEntries {
 		return
 	}
-	m.sweepExpiredLocked(time.Now())
+	// 不在写入热路径做 O(N) 全量过期扫描；仅从淘汰端有界采样少量条目，
+	// 优先清理已过期僵尸键，仍超容再按 LRU 淘汰
+	const maxExpiredScan = 32
+	probe := m.lru.Back()
+	for scanned := 0; probe != nil && scanned < maxExpiredScan; scanned++ {
+		item := probe.Value.(*memoryItem)
+		if item.expired() {
+			m.removeElement(probe)
+			break
+		}
+		probe = probe.Prev()
+	}
 	for len(m.items) > m.maxEntries {
 		back := m.lru.Back()
 		if back == nil {

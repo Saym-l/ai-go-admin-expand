@@ -28,7 +28,7 @@ var dialogFormTmplStr string
 // dialogFormTmpl 表单页 dialogForm.vue 内容模板
 var dialogFormTmpl = template.Must(template.New("dialogform").Parse(dialogFormTmplStr))
 
-// jsonValue 格式化 JS 属性值，true/false 与数字不加引号
+// jsonValue 格式化 JS 属性值，true/false 与数字不加引号；字符串使用带转义的双引号字面量
 func jsonValue(v string) string {
 	if v == "true" || v == "false" {
 		return v
@@ -36,7 +36,7 @@ func jsonValue(v string) string {
 	if _, err := strconv.ParseFloat(v, 64); err == nil {
 		return v
 	}
-	return "'" + strings.ReplaceAll(v, "'", "\\'") + "'"
+	return strconv.Quote(v)
 }
 
 // jsObject 将 map 转为 JS 对象字面量字符串
@@ -48,7 +48,7 @@ func jsObject(m map[string]any) string {
 	sort.Strings(keys)
 	parts := make([]string, 0, len(keys))
 	for _, k := range keys {
-		parts = append(parts, k+": "+jsValue(m[k]))
+		parts = append(parts, strconv.Quote(k)+": "+jsValue(m[k]))
 	}
 	return "{ " + strings.Join(parts, ", ") + " }"
 }
@@ -148,7 +148,8 @@ func CreateLangFile(ctx context.Context, basic map[string]dto.GenerateFileBasicD
 // yamlQuote 需要时给 YAML 标量/键加引号
 func yamlQuote(s string) string {
 	if s == "" || strings.ContainsAny(s, ": #{}[],&*!|>'\"%@`") || s != strings.TrimSpace(s) {
-		return `"` + strings.ReplaceAll(s, `"`, `\"`) + `"`
+		replacer := strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`, "\r", `\r`)
+		return `"` + replacer.Replace(s) + `"`
 	}
 	return s
 }

@@ -8,8 +8,6 @@ server:
   # 信任 docker 内网代理（nginx），确保限流/日志取到真实客户端 IP
   trusted_proxies:
     - 172.16.0.0/12
-    - 10.0.0.0/8
-    - 192.168.0.0/16
 
 database:
   write:

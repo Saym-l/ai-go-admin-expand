@@ -66,6 +66,17 @@ type InitResponse struct {
 	Rules      []map[string]any  `json:"rules"`
 }
 
+// ProfileUpdateRequest 管理员个人资料更新请求参数（服务端白名单字段，禁止修改用户名/状态/分组）
+type ProfileUpdateRequest struct {
+	Nickname    string  `json:"nickname" binding:"required"`
+	Avatar      *string `json:"avatar"`
+	Email       *string `json:"email"`
+	Mobile      *string `json:"mobile"`
+	Bio         *string `json:"bio"`
+	Password    string  `json:"password"`
+	OldPassword string  `json:"old_password"`
+}
+
 // AdminUpdateRequest 更新管理员请求参数
 type AdminUpdateRequest struct {
 	Username           string                   `json:"username" binding:"required"`

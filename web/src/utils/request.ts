@@ -1,11 +1,11 @@
 import i18n from '@/lang'
-import router from '@/router/index'
 import { adminBaseRoutePath } from '@/router/static/adminBase'
 import { useAdminInfo } from '@/stores/adminInfo'
 import { keysToCamelCase, keysToSnakeCase } from '@/utils/common'
 import type { AxiosInstance, AxiosRequestConfig, InternalAxiosRequestConfig } from 'axios'
 import axios from 'axios'
 import { ElLoading, ElMessage } from 'element-plus'
+import { handleNeedLogin } from '@/utils/session'
 
 // ==================== 类型定义 ====================
 
@@ -190,15 +190,13 @@ instance.interceptors.response.use(
         if (opts.loading) hideLoading()
 
         if (response.data.code !== 0) {
+            // 需要身份认证（鉴权失败也是 401 但无 type）；并发 401 不再重复弹出业务错误
+            if (response.data.code === 401 && response.data.data && response.data.data.type == 'need_login') {
+                handleNeedLogin()
+                return Promise.reject(response)
+            }
             if (opts.showErrorMessage !== false) {
                 ElMessage.error(response.data.message || i18n.global.t('common.operationFailed'))
-            }
-
-            // 需要身份认证（鉴权失败也是 401 但无 type）
-            if (response.data.code === 401 && response.data.data && response.data.data.type == 'need_login') {
-                const adminInfo = useAdminInfo()
-                adminInfo.removeToken()
-                router.push({ name: 'admin/login' })
             }
             return Promise.reject(response)
         }

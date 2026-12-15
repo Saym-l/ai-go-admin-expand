@@ -160,6 +160,7 @@ func Close() error {
 	instanceMu.Lock()
 	closed = true
 	svc := instance
+	instance = nil
 	instanceMu.Unlock()
 
 	if svc == nil {

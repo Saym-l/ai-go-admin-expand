@@ -12,6 +12,7 @@
 
 <script setup lang="ts">
 import { invokeTableContextDataFun } from '@/components/table/index'
+import { openSafeURL } from '@/utils/safeUrl'
 import { CellRendererProps } from '@/components/table/types'
 
 const props = defineProps<CellRendererProps>()
@@ -25,10 +26,6 @@ const linkAttr = invokeTableContextDataFun(props.columnConfig.customRenderAttr?.
 })
 
 const openURL = (url: string) => {
-    if (linkAttr.target == '_blank') {
-        window.open(url)
-    } else {
-        window.location.href = url
-    }
+    openSafeURL(url, linkAttr.target == '_blank' ? '_blank' : '_self')
 }
 </script>

@@ -4,6 +4,7 @@ import adminBaseRoute from '@/router/static/adminBase'
 import { useConfig } from '@/stores/config'
 import { useMenu } from '@/stores/menu'
 import { isAdminApp } from '@/utils/common'
+import { openSafeURL } from '@/utils/safeUrl'
 import { closeMask } from '@/utils/mask'
 import { ElNotification } from 'element-plus'
 import { compact, reverse } from 'lodash-es'
@@ -43,7 +44,9 @@ export const openMenu = (menu: RouteRecordRaw) => {
             router.push(menu.path)
             break
         case 'link':
-            window.open(menu.path, '_blank')
+            if (!openSafeURL(menu.path)) {
+                ElNotification({ message: i18n.global.t('common.invalidEntry', { field: 'URL' }), type: 'error' })
+            }
             break
 
         default:

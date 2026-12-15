@@ -42,6 +42,11 @@ func (l *GormLogger) Error(ctx context.Context, msg string, args ...any) {
 	slog.ErrorContext(ctx, fmt.Sprintf(msg, args...), "component", "gorm")
 }
 
+// ParamsFilter 去除 SQL 日志中的真实参数，只保留占位符，避免慢 SQL/错误日志泄露密码、密钥等敏感值
+func (l *GormLogger) ParamsFilter(_ context.Context, sql string, _ ...interface{}) (string, []interface{}) {
+	return sql, nil
+}
+
 // Trace 实现 logger.Interface：执行错误记 error、超慢阈值记 warn、其余在 debug 级别输出
 func (l *GormLogger) Trace(ctx context.Context, begin time.Time, fc func() (string, int64), err error) {
 	elapsed := time.Since(begin)

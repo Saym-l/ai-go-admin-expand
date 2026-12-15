@@ -91,7 +91,8 @@
                         </div>
                         <div class="svc-detail">
                             <template v-if="stats.redis.pool">
-                                {{ $t('dashboard.dbPool') }}: {{ redisInUse }} {{ $t('dashboard.inUse') }} / {{ stats.redis.pool.idle_conns }} {{ $t('dashboard.idle') }} / {{ stats.redis.pool.total_conns }} {{ $t('dashboard.open') }}
+                                {{ $t('dashboard.dbPool') }}: {{ redisInUse }} {{ $t('dashboard.inUse') }} / {{ stats.redis.pool.idle_conns }}
+                                {{ $t('dashboard.idle') }} / {{ stats.redis.pool.total_conns }} {{ $t('dashboard.open') }}
                             </template>
                             <template v-else>
                                 {{ stats.redis.connected ? $t('dashboard.connected') : $t('dashboard.disconnected') }}
@@ -109,10 +110,15 @@ import { getDashboardStats, type DashboardStats } from '@/api/admin/dashboard'
 import DashboardHeaderIllustration from '@/assets/svg/dashboard-illustration.svg'
 import { useAdminInfo } from '@/stores/adminInfo'
 import { useEventListener } from '@vueuse/core'
-import * as echarts from 'echarts'
+import { BarChart } from 'echarts/charts'
+import { GridComponent, LegendComponent, TooltipComponent } from 'echarts/components'
+import * as echarts from 'echarts/core'
+import { CanvasRenderer } from 'echarts/renderers'
 import { debounce } from 'lodash-es'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+
+echarts.use([BarChart, GridComponent, LegendComponent, TooltipComponent, CanvasRenderer])
 
 const adminInfo = useAdminInfo()
 const { t } = useI18n()
@@ -187,6 +193,8 @@ const uptimeText = computed(() => {
 const trendRef = ref<HTMLElement | null>(null)
 let trendChart: echarts.ECharts | null = null
 
+const cssColor = (name: string, fallback: string) => getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback
+
 const renderTrend = () => {
     if (!trendRef.value || !stats.value) return
     if (!trendChart) trendChart = echarts.init(trendRef.value)
@@ -198,14 +206,14 @@ const renderTrend = () => {
         xAxis: {
             type: 'category',
             data: trend.map((p) => p.date.slice(5)),
-            axisLine: { lineStyle: { color: 'var(--el-border-color)' } },
-            axisLabel: { color: 'var(--el-text-color-secondary)' },
+            axisLine: { lineStyle: { color: cssColor('--el-border-color', '#dcdfe6') } },
+            axisLabel: { color: cssColor('--el-text-color-secondary', '#909399') },
         },
         yAxis: {
             type: 'value',
             minInterval: 1,
-            splitLine: { lineStyle: { color: 'var(--el-border-color-lighter)' } },
-            axisLabel: { color: 'var(--el-text-color-secondary)' },
+            splitLine: { lineStyle: { color: cssColor('--el-border-color-lighter', '#e4e7ed') } },
+            axisLabel: { color: cssColor('--el-text-color-secondary', '#909399') },
         },
         series: [
             {

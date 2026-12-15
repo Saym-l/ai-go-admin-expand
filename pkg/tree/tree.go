@@ -28,7 +28,7 @@ func Build(data []map[string]any, idField, pidField, childrenField string) []map
 		}
 
 		parent, ok := idMap[pid]
-		if !ok {
+		if !ok || pidChainReachesID(id, pid, idMap, pidField) {
 			roots = append(roots, item)
 			continue
 		}
@@ -38,6 +38,30 @@ func Build(data []map[string]any, idField, pidField, childrenField string) []map
 	}
 
 	return roots
+}
+
+// pidChainReachesID 沿父级链检查是否回到自身，避免异常数据形成 children 循环引用
+func pidChainReachesID(id, pid any, idMap map[any]map[string]any, pidField string) bool {
+	seen := make(map[any]struct{}, len(idMap))
+	current := pid
+	for {
+		if current == id {
+			return true
+		}
+		if _, ok := seen[current]; ok {
+			return false
+		}
+		seen[current] = struct{}{}
+		parent, ok := idMap[current]
+		if !ok {
+			return false
+		}
+		next, ok := parent[pidField]
+		if !ok || next == nil || next == "" {
+			return false
+		}
+		current = next
+	}
 }
 
 // Render 根据 id / pid 关系在 title 字段上渲染树状分支符号
@@ -95,15 +119,22 @@ func Render(data []map[string]any, idField, pidField, titleField string) []map[s
 	}
 
 	result := make([]map[string]any, 0, len(data))
+	visited := make(map[any]struct{}, len(data))
 	var traverse func(items []map[string]any, depth int, isLasts []bool)
 	traverse = func(items []map[string]any, depth int, isLasts []bool) {
 		for i, item := range items {
+			id := item[idField]
+			if _, ok := visited[id]; ok {
+				continue
+			}
+			visited[id] = struct{}{}
+
 			isLast := i == len(items)-1
-			item[titleField] = treePrefix(depth, append(isLasts, isLast)) + cleanTreeTitle(item[titleField].(string))
+			title, _ := item[titleField].(string)
+			item[titleField] = treePrefix(depth, append(isLasts, isLast)) + cleanTreeTitle(title)
 
 			result = append(result, item)
 
-			id := item[idField]
 			if children, ok := childrenMap[id]; ok && len(children) > 0 {
 				// 根节点的 isLast 不影响子级前缀，因此从根往下时重置为空
 				if depth == 0 {
@@ -116,6 +147,16 @@ func Render(data []map[string]any, idField, pidField, titleField string) []map[s
 	}
 
 	traverse(roots, 0, []bool{})
+	// 异常环形数据无法从根到达时，作为兜底根节点输出一次，既防死循环也不丢行
+	if len(visited) < len(data) {
+		rest := make([]map[string]any, 0)
+		for _, item := range data {
+			if _, ok := visited[item[idField]]; !ok {
+				rest = append(rest, item)
+			}
+		}
+		traverse(rest, 0, []bool{})
+	}
 	return result
 }
 

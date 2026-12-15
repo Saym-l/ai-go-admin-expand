@@ -56,6 +56,9 @@ func (s *CrudLogService) Delete(ctx context.Context, opts service.Options) error
 			// 记录数据损坏时跳过，不影响其余记录
 			continue
 		}
+		if err := ValidateGenerateFiles(table); err != nil {
+			return err
+		}
 		removeGeneratedModule(table)
 		if err := s.removeMenuRules(ctx, table); err != nil {
 			return err

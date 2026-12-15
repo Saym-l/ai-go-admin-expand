@@ -34,7 +34,11 @@ func (r *AdminRepository) FindByUsername(ctx context.Context, username string) (
 func (r *AdminRepository) UpdateLoginInfo(ctx context.Context, id uint, loginIP string) error {
 	// 注意：login_failure 置为 0 是零值，而基仓储的 Update 使用 struct 更新时，默认将跳过零值字段，
 	// 所以需要单独使用 map[string]any 更新
-	_, err := gorm.G[map[string]any](r.DB()).Table(model.Admin{}.TableName()).
+	sch, schemaErr := r.Schema()
+	if schemaErr != nil {
+		return schemaErr
+	}
+	_, err := gorm.G[map[string]any](r.DB()).Table(sch.Table).
 		Where("id = ?", id).
 		Updates(ctx, map[string]any{
 			"last_login_ip": loginIP,
@@ -47,7 +51,11 @@ func (r *AdminRepository) UpdateLoginInfo(ctx context.Context, id uint, loginIP 
 // RecordLoginFailure 记录一次登录失败，失败计数与时间锚点同步刷新。
 // 仅在未达到失败阈值时生效：达到阈值后锚点即被冻结，作为锁定起始时刻不再变动。
 func (r *AdminRepository) RecordLoginFailure(ctx context.Context, id uint, loginIP string, maxFailures int) error {
-	_, err := gorm.G[map[string]any](r.DB()).Table(model.Admin{}.TableName()).
+	sch, schemaErr := r.Schema()
+	if schemaErr != nil {
+		return schemaErr
+	}
+	_, err := gorm.G[map[string]any](r.DB()).Table(sch.Table).
 		Where("id = ? AND login_failure < ?", id, maxFailures).
 		Updates(ctx, map[string]any{
 			"login_failure": gorm.Expr("login_failure + ?", 1),
@@ -59,7 +67,11 @@ func (r *AdminRepository) RecordLoginFailure(ctx context.Context, id uint, login
 
 // ResetLoginFailure 清零登录失败计数，用于失败窗口过期后重新计数
 func (r *AdminRepository) ResetLoginFailure(ctx context.Context, id uint) error {
-	_, err := gorm.G[map[string]any](r.DB()).Table(model.Admin{}.TableName()).
+	sch, schemaErr := r.Schema()
+	if schemaErr != nil {
+		return schemaErr
+	}
+	_, err := gorm.G[map[string]any](r.DB()).Table(sch.Table).
 		Where("id = ? AND login_failure > 0", id).
 		Update(ctx, "login_failure", 0)
 	return err
@@ -99,6 +111,29 @@ func (r *AdminRepository) ReplaceGroupAccesses(ctx context.Context, uid uint, ac
 	}
 	// 泛型 Create 只接受单条 *T，批量插入用传统 API
 	return r.DB().WithContext(ctx).Create(&accesses).Error
+}
+
+// UIDsWithoutAnyGroup 查询没有加入任何分组的管理员 ID
+func (r *AdminRepository) UIDsWithoutAnyGroup(ctx context.Context) ([]uint, error) {
+	admins, err := gorm.G[model.Admin](r.DB()).Select("id").Find(ctx)
+	if err != nil {
+		return nil, err
+	}
+	accesses, err := gorm.G[model.AdminGroupAccess](r.DB()).Select("uid").Find(ctx)
+	if err != nil {
+		return nil, err
+	}
+	joined := make(map[uint]struct{}, len(accesses))
+	for _, acc := range accesses {
+		joined[acc.UID] = struct{}{}
+	}
+	ids := make([]uint, 0)
+	for _, admin := range admins {
+		if _, ok := joined[admin.ID]; !ok {
+			ids = append(ids, admin.ID)
+		}
+	}
+	return ids, nil
 }
 
 // UIDsByInvisibleGroups 根据可见分组反向查询不可见管理员 ID

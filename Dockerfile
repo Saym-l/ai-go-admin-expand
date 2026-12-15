@@ -12,7 +12,13 @@ FROM golang:1.27-alpine AS app-builder
 WORKDIR /build
 COPY go.mod go.sum ./
 RUN go mod download
-COPY . .
+COPY embed.go ./
+COPY cmd ./cmd
+COPY internal ./internal
+COPY pkg ./pkg
+COPY config ./config
+COPY asset ./asset
+COPY static/images ./static/images
 RUN CGO_ENABLED=0 go build -ldflags="-s -w" -o /out/aigo ./cmd
 
 # ---------- app 运行时 ----------
@@ -24,7 +30,9 @@ RUN apk add --no-cache ca-certificates \
     && chown -R aigo:aigo /app
 COPY --from=app-builder /out/aigo /app/aigo
 USER aigo
+ENV GIN_MODE=release
 EXPOSE 8080
+HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 CMD wget -qO- http://127.0.0.1:8080/ping >/dev/null 2>&1 || exit 1
 # 首次启动自动应用全部迁移（建表 + 种子数据），随后用 exec 替换 sh 让主进程直接接收 SIGTERM
 CMD ["sh", "-c", "./aigo migrate up && exec ./aigo serve"]
 

@@ -133,7 +133,7 @@ const state: {
     total: 0,
     currentPage: props.remoteParams.page || 1,
     pageSize: props.remoteParams.limit || 10,
-    remoteParams: props.remoteParams,
+    remoteParams: { ...props.remoteParams },
     keywords: '',
     value: valueOnClear.value,
     isInitialized: false,
@@ -259,8 +259,8 @@ const getData = debounce((initValue: ValueTypes = '') => {
     if (props.remoteSearchFields.length) {
         remoteSearchFields = props.remoteSearchFields
     } else {
-        if (props.id) {
-            remoteSearchFields.push(props.id)
+        if (props.pk) {
+            remoteSearchFields.push(props.pk)
         }
         if (props.field) {
             remoteSearchFields.push(props.field)

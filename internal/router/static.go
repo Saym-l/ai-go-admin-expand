@@ -22,6 +22,10 @@ func init() {
 		// 禁止浏览器对响应做 MIME 嗅探，避免上传的伪装文件被当可执行内容渲染
 		g.Use(func(c *gin.Context) {
 			c.Header("X-Content-Type-Options", "nosniff")
+			if prefix := config.Get().Upload.URLPrefix; prefix != "" && strings.HasPrefix(c.Request.URL.Path, strings.TrimRight(prefix, "/")+"/") {
+				// 上传目录允许图片渲染，但禁用脚本/对象等主动内容，降低 SVG XSS 风险
+				c.Header("Content-Security-Policy", "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'")
+			}
 			c.Next()
 		})
 

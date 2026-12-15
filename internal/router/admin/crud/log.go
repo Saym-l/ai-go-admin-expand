@@ -2,6 +2,7 @@ package crud
 
 import (
 	handlerCrud "github.com/ai-go-hub/ai-go-admin/internal/handler/admin/crud"
+	"github.com/ai-go-hub/ai-go-admin/internal/infra/config"
 	repoAuth "github.com/ai-go-hub/ai-go-admin/internal/repository/admin/auth"
 	repoCrud "github.com/ai-go-hub/ai-go-admin/internal/repository/admin/crud"
 	"github.com/ai-go-hub/ai-go-admin/internal/router/registry"
@@ -12,6 +13,9 @@ import (
 
 func init() {
 	registry.RegisterAdmin(func(group *gin.RouterGroup) {
+		if !config.Get().Crud.Enabled {
+			return
+		}
 		repo := repoCrud.NewCrudLogRepository()
 		svc := svcCrud.NewCrudLogService(repo, repoAuth.NewAdminRuleRepository())
 		h := handlerCrud.NewCrudLogHandler(svc)

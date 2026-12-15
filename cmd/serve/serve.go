@@ -128,8 +128,11 @@ func Run(cmd *cobra.Command, args []string) error {
 
 	cfg := config.Get()
 	server := &http.Server{
-		Addr:    fmt.Sprintf(":%d", cfg.Server.Port),
-		Handler: engine,
+		Addr:              fmt.Sprintf(":%d", cfg.Server.Port),
+		Handler:           engine,
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       60 * time.Second,
+		MaxHeaderBytes:    1 << 20,
 	}
 
 	listenErr := make(chan error, 1)

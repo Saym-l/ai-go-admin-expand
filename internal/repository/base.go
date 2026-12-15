@@ -70,9 +70,11 @@ func NewRepository[T any](opts ...Option) *Repository[T] {
 }
 
 // WithDB 以链式调用的方式自定义 DB 实例
+// 返回浅拷贝新实例，避免事务场景就地改写共享仓储单例的 db 指针
 func (r *Repository[T]) WithDB(db *gorm.DB) *Repository[T] {
-	r.db = db
-	return r
+	cp := *r
+	cp.db = db
+	return &cp
 }
 
 // DB 获取当前使用的 DB 实例，优先返回自定义实例，否则返回全局实例
@@ -89,7 +91,7 @@ func (r *Repository[T]) Create(ctx context.Context, entity *T, opts Options) err
 
 	// 入库字段的选择与忽略
 	if len(opts.SelectFields) > 0 {
-		q = q.Select(opts.SelectFields[0], opts.SelectFields[1:])
+		q = q.Select(strings.Join(opts.SelectFields, ","))
 	}
 	if len(opts.OmitFields) > 0 {
 		q = q.Omit(opts.OmitFields...)
@@ -118,7 +120,7 @@ func (r *Repository[T]) Get(ctx context.Context, opts Options) (*T, error) {
 
 	// 出库字段的选择与忽略
 	if len(opts.SelectFields) > 0 {
-		q = q.Select(opts.SelectFields[0], opts.SelectFields[1:])
+		q = q.Select(strings.Join(opts.SelectFields, ","))
 	}
 	if len(opts.OmitFields) > 0 {
 		q = q.Omit(opts.OmitFields...)
@@ -142,7 +144,7 @@ func (r *Repository[T]) List(ctx context.Context, opts Options) ([]T, error) {
 
 	// 出库字段的选择与忽略
 	if len(opts.SelectFields) > 0 {
-		q = q.Select(opts.SelectFields[0], opts.SelectFields[1:])
+		q = q.Select(strings.Join(opts.SelectFields, ","))
 	}
 	if len(opts.OmitFields) > 0 {
 		q = q.Omit(opts.OmitFields...)
@@ -171,7 +173,7 @@ func (r *Repository[T]) Update(ctx context.Context, entity map[string]any, opts 
 
 	// 入库字段的选择与忽略
 	if len(opts.SelectFields) > 0 {
-		q = q.Select(opts.SelectFields[0], opts.SelectFields[1:])
+		q = q.Select(strings.Join(opts.SelectFields, ","))
 	}
 	if len(opts.OmitFields) > 0 {
 		q = q.Omit(opts.OmitFields...)

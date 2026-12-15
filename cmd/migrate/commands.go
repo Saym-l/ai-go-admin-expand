@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -289,6 +290,10 @@ func downCmd() *cobra.Command {
 			sets, err := resolveSets(all, setKey)
 			if err != nil {
 				return err
+			}
+			if all {
+				// 回滚必须严格按应用顺序的逆序执行，避免先删除 main 集合的基础表导致后续集合的 down SQL 失败
+				slices.Reverse(sets)
 			}
 			for _, set := range sets {
 				m, err := NewForSet(set, config.Get().Database.Prefix)

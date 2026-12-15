@@ -270,9 +270,9 @@ func Check(ctx context.Context, req Request, deleteOnSuccess bool) (bool, error)
 	scaleX := float64(req.Width) / float64(info.ImageWidth)
 	scaleY := float64(req.Height) / float64(info.ImageHeight)
 
-	// 校验缩放比例，防止客户端提交极端尺寸使期望坐标塌缩
-	const minScale = 0.6
-	if scaleX < minScale || scaleY < minScale {
+	// 校验缩放比例，防止客户端提交极端尺寸使期望坐标塌缩或整数溢出
+	const minScale, maxScale = 0.6, 2.5
+	if req.Width <= 0 || req.Height <= 0 || scaleX < minScale || scaleY < minScale || scaleX > maxScale || scaleY > maxScale {
 		return fail(fmt.Errorf("验证码尺寸不正确"))
 	}
 
@@ -287,9 +287,9 @@ func Check(ctx context.Context, req Request, deleteOnSuccess bool) (bool, error)
 		ey := int(float64(ei.Y) * scaleY)
 		r := tolerance + max(int(float64(ei.W)*scaleX), int(float64(ei.H)*scaleY))/2
 
-		dx := click.X - ex
-		dy := click.Y - ey
-		if dx*dx+dy*dy > r*r {
+		dx := float64(click.X - ex)
+		dy := float64(click.Y - ey)
+		if dx*dx+dy*dy > float64(r)*float64(r) {
 			return fail(fmt.Errorf("第 %d 个元素点击位置不正确", i+1))
 		}
 	}

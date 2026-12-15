@@ -43,8 +43,12 @@ func (r *AttachmentRepository) IncrementQuote(ctx context.Context, id uint, now 
 		"user_id":        userID,
 		"user_type":      userType,
 	}
+	sch, schemaErr := r.Schema()
+	if schemaErr != nil {
+		return schemaErr
+	}
 	_, err := gorm.G[map[string]any](r.DB()).
-		Table(model.Attachment{}.TableName()).
+		Table(sch.Table).
 		Where("id = ?", id).
 		Updates(ctx, updates)
 	return err

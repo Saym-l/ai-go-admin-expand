@@ -37,6 +37,22 @@ func NewAuthAdminGroupService(repo *repoAuth.AdminGroupRepository, ruleRepo *rep
 	}
 }
 
+// Get 覆写通用详情方法：非超管只能读取可见分组
+func (s *AuthAdminGroupService) Get(ctx context.Context, opts service.Options) (*model.AdminGroup, error) {
+	pk, err := strconv.ParseUint(opts.PrimaryKeyValue, 10, 32)
+	if err != nil {
+		return nil, errors.New("主键值错误")
+	}
+	session, err := sessionFrom(opts)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.ensureVisible(ctx, []uint{uint(pk)}, session); err != nil {
+		return nil, err
+	}
+	return s.IService.Get(ctx, opts)
+}
+
 // Create 覆写通用创建方法
 func (s *AuthAdminGroupService) Create(ctx context.Context, tri *bindx.Tri[model.AdminGroup], opts service.Options) error {
 	session, err := sessionFrom(opts)
@@ -334,6 +350,25 @@ func (s *AuthAdminGroupService) validateGroup(ctx context.Context, entity *model
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return errors.New("上级分组不存在")
 			}
+			return err
+		}
+	}
+
+	// 非超管只能把分组挂到自己可见的分组下；无 pid 的根分组仅超管可创建/移动
+	session, err := sessionFrom(opts)
+	if err != nil {
+		return err
+	}
+	perm := permission.New()
+	super, err := perm.IsSuperAdmin(ctx, session.ID)
+	if err != nil {
+		return err
+	}
+	if !super {
+		if util.FromPtr(entity.Pid) == 0 {
+			return errors.New("无权操作根分组")
+		}
+		if err := s.ensureVisible(ctx, []uint{*entity.Pid}, session); err != nil {
 			return err
 		}
 	}

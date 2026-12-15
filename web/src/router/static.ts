@@ -41,7 +41,7 @@ const staticRoutes: Array<RouteRecordRaw> = [
     },
     {
         // 后台找不到页面了-可能是路由未加载上
-        path: adminBaseRoutePath + ':path(.*)*',
+        path: adminBaseRoutePath + '/:path(.*)*',
         redirect: (to) => {
             return {
                 name: 'admin/main-loading',

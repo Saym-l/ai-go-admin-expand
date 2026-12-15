@@ -16,7 +16,9 @@ func Int(min, max int) int {
 	if max <= min {
 		return min
 	}
-	n, err := rand.Int(rand.Reader, big.NewInt(int64(max-min)))
+	// 先平移区间再计算跨度，避免 max-min 在有符号 int 上溢出
+	span := int64(max) - int64(min)
+	n, err := rand.Int(rand.Reader, big.NewInt(span))
 	if err != nil {
 		return min
 	}

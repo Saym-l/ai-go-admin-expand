@@ -76,9 +76,10 @@ func TestSendWithConfigRespectsContextCancel(t *testing.T) {
 
 	start := time.Now()
 	err = SendWithConfig(ctx, SMTPConfig{
-		Host:   "127.0.0.1",
-		Port:   addr.Port,
-		Sender: "noreply@example.com",
+		Host:                "127.0.0.1",
+		Port:                addr.Port,
+		AllowPrivateNetwork: true,
+		Sender:              "noreply@example.com",
 	}, Message{
 		To:      "user@example.com",
 		Subject: "超时测试",
@@ -152,9 +153,10 @@ func TestSendWithConfigMockSMTP(t *testing.T) {
 
 	addr := ln.Addr().(*net.TCPAddr)
 	err = SendWithConfig(context.Background(), SMTPConfig{
-		Host:   "127.0.0.1",
-		Port:   addr.Port,
-		Sender: "noreply@example.com",
+		Host:                "127.0.0.1",
+		Port:                addr.Port,
+		AllowPrivateNetwork: true,
+		Sender:              "noreply@example.com",
 	}, Message{
 		To:      "user@example.com",
 		Subject: "测试中文主题",

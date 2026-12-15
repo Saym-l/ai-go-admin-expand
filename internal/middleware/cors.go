@@ -3,6 +3,7 @@ package middleware
 import (
 	"net/url"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/ai-go-hub/ai-go-admin/internal/infra/config"
@@ -22,16 +23,35 @@ func CORS() gin.HandlerFunc {
 		AllowCredentials: true,
 	}
 
-	// 允许所有域名直接设置，否则通过 AllowOriginFunc 匹配主机名（忽略端口，忽略协议）
+	// gin-contrib/cors 不允许 AllowAllOrigins 与 AllowCredentials 同时启用；
+	// 本项目使用 Bearer Token 而非跨域 Cookie，通配符场景关闭 Credentials 即可
 	if slices.Contains(cfg.Origins, "*") {
 		corsCfg.AllowAllOrigins = true
+		corsCfg.AllowCredentials = false
 	} else {
 		corsCfg.AllowOriginFunc = func(origin string) bool {
 			u, err := url.Parse(origin)
-			if err != nil {
+			if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 				return false
 			}
-			return slices.Contains(cfg.Origins, u.Hostname())
+			for _, item := range cfg.Origins {
+				item = strings.TrimSpace(item)
+				if item == "" {
+					continue
+				}
+				// 配置含协议时按完整 Origin（scheme+host+port）精确匹配
+				if strings.Contains(item, "://") {
+					if strings.EqualFold(item, strings.TrimRight(origin, "/")) {
+						return true
+					}
+					continue
+				}
+				// 兼容旧的 host 简写：仍要求解析出的 hostname 精确一致
+				if strings.EqualFold(item, u.Hostname()) {
+					return true
+				}
+			}
+			return false
 		}
 	}
 

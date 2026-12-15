@@ -7,6 +7,7 @@ import (
 
 	"github.com/ai-go-hub/ai-go-admin/internal/dto"
 	"github.com/ai-go-hub/ai-go-admin/internal/handler"
+	"github.com/ai-go-hub/ai-go-admin/internal/kit/httpx"
 	"github.com/ai-go-hub/ai-go-admin/internal/model"
 	"github.com/ai-go-hub/ai-go-admin/internal/service"
 	svcCrud "github.com/ai-go-hub/ai-go-admin/internal/service/admin/crud"
@@ -66,6 +67,16 @@ func NewCrudLogHandler(svc *svcCrud.CrudLogService) *CrudLogHandler {
 		),
 		svc: svc,
 	}
+}
+
+// Create 禁用 CRUD 记录的通用新增接口，防止篡改记录中的文件路径
+func (h *CrudLogHandler) Create(c *gin.Context) {
+	httpx.Fail(c, httpx.WithMessage("接口不可用"))
+}
+
+// Update 禁用 CRUD 记录的通用更新接口，防止篡改记录中的文件路径
+func (h *CrudLogHandler) Update(c *gin.Context) {
+	httpx.Fail(c, httpx.WithMessage("接口不可用"))
 }
 
 // RegisterRoutes 注册路由

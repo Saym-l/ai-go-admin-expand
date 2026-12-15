@@ -94,6 +94,19 @@ func TestSanitizeStruct(t *testing.T) {
 	}
 }
 
+func TestSanitizeStructWithoutJSONTag(t *testing.T) {
+	type model struct {
+		Content string `xss:"text"`
+	}
+	m := model{Content: `<b>hello</b>`}
+	if err := SanitizeStruct(&m); err != nil {
+		t.Fatal(err)
+	}
+	if m.Content != "hello" {
+		t.Fatalf("无 json tag 字段未清洗: %q", m.Content)
+	}
+}
+
 func TestSanitizeStructNested(t *testing.T) {
 	type inner struct {
 		Body string `json:"body" xss:"html"`

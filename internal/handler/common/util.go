@@ -5,6 +5,7 @@ import (
 	"hash/fnv"
 	"math"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -21,6 +22,7 @@ func FileSvg(c *gin.Context) {
 	background := c.Query("background")
 
 	c.Header("Content-Type", "image/svg+xml; charset=utf-8")
+	c.Header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'")
 	c.Header("Cache-Control", "public, max-age=604800")
 	c.String(http.StatusOK, buildSuffixSvg(suffix, background))
 }
@@ -60,6 +62,9 @@ func (h *UtilHandler) SiteConfig(c *gin.Context) {
 	httpx.Success(c, httpx.WithData(result))
 }
 
+// safeSVGColor 仅允许 hex 或 rgb() 数字颜色，避免 CSS 注入
+var safeSVGColor = regexp.MustCompile(`^(#[0-9a-fA-F]{3,8}|rgb\([0-9]{1,3},\s*[0-9]{1,3},\s*[0-9]{1,3}\))$`)
+
 // buildSuffixSvg 构建文件后缀的 SVG 图片
 func buildSuffixSvg(suffix, background string) string {
 	// 清理 XSS
@@ -67,8 +72,8 @@ func buildSuffixSvg(suffix, background string) string {
 	background = xss.TextPolicySanitize(background)
 
 	suffix = strings.ToUpper(suffix)
-	if len(suffix) > 4 {
-		suffix = suffix[:4]
+	if rs := []rune(suffix); len(rs) > 4 {
+		suffix = string(rs[:4])
 	}
 
 	// 基于后缀生成确定性色调
@@ -80,6 +85,8 @@ func buildSuffixSvg(suffix, background string) string {
 	r, g, b := hsvToRGB(float64(hue)/360.0, 0.3, 0.9)
 
 	if background == "" {
+		background = fmt.Sprintf("rgb(%d,%d,%d)", r, g, b)
+	} else if !safeSVGColor.MatchString(background) {
 		background = fmt.Sprintf("rgb(%d,%d,%d)", r, g, b)
 	}
 

@@ -4,7 +4,6 @@
             <div
                 class="el-popper is-pure is-light el-dropdown__popper ag-contextmenu"
                 :style="`top: ${state.axis.y + 5}px;left: ${state.axis.x - 14}px;width:${props.width}px`"
-                :key="Math.random()"
                 v-show="state.show"
                 aria-hidden="false"
                 data-popper-placement="bottom"
@@ -26,7 +25,7 @@
 <script setup lang="ts">
 import { SYSTEM_ZINDEX } from '@/stores/constant/common'
 import { useEventListener } from '@vueuse/core'
-import { reactive, toRaw } from 'vue'
+import { onBeforeUnmount, reactive, toRaw } from 'vue'
 import type { Axis, ContextMenuItemClickEmitArg, Props } from './interface'
 
 const props = withDefaults(defineProps<Props>(), {
@@ -120,6 +119,12 @@ const onMenuItemClick = (item: ContextMenuItemClickEmitArg) => {
     item.sourceData = toRaw(state.sourceData)
     emits('menuClick', item)
 }
+
+onBeforeUnmount(() => {
+    for (const key in removeEventListenerFn) {
+        removeEventListenerFn[key]()
+    }
+})
 
 defineExpose({
     onShowContextmenu,

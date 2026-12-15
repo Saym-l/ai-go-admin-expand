@@ -65,6 +65,9 @@
                                     v-model="state.adminInfo.bio"
                                 />
                             </el-form-item>
+                            <el-form-item :label="t('auth.admin.oldPassword')" prop="old_password" v-if="state.adminInfo.password">
+                                <el-input type="password" autocomplete="current-password" v-model="state.adminInfo.old_password" />
+                            </el-form-item>
                             <el-form-item :label="t('common.password')" prop="password">
                                 <el-input
                                     type="password"
@@ -242,6 +245,7 @@ const onSubmit = (formEl: any) => {
                 mobile: state.adminInfo.mobile,
                 bio: state.adminInfo.bio,
                 password: state.adminInfo.password,
+                old_password: state.adminInfo.old_password,
                 status: state.adminInfo.status,
             })
                 .then(() => {

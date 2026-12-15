@@ -203,6 +203,11 @@ func (h *Handler) CheckGenerate(c *gin.Context) {
 		return
 	}
 
+	if err := svcCrud.ValidateGeneratedPath("handler", req.HandlerFile); err != nil {
+		httpx.Fail(c, httpx.WithMessage("控制器文件路径不合法"))
+		return
+	}
+
 	// 检查 handler 文件是否存在（存在则生成时会覆盖）
 	fileExists, err := filesystem.Exists(req.HandlerFile)
 	if err != nil {
@@ -312,6 +317,58 @@ func (h *Handler) LogStart(c *gin.Context) {
 	}))
 }
 
+// generatedTargetFiles 返回一次生成会写入的全部文件路径（视图/语言目录展开为具体文件）
+func generatedTargetFiles(table dto.CRUDTable, basic map[string]dto.GenerateFileBasicDataInfo) []string {
+	files := []string{table.ModelFile, table.HandlerFile, table.ServiceFile, table.RepositoryFile, table.RouterFile}
+	if table.WebViewsDir != "" {
+		files = append(files, table.WebViewsDir+"/index.vue", table.WebViewsDir+"/dialogForm.vue")
+	}
+	if lang := basic["lang"]; lang.CnFile != "" || lang.EnFile != "" {
+		files = append(files, lang.CnFile, lang.EnFile)
+	}
+	return files
+}
+
+// validateGeneratedOverwrite 校验生成不会覆盖非 CRUD 生成的既有源码文件
+func (h *Handler) validateGeneratedOverwrite(c *gin.Context, table dto.CRUDTable, basic map[string]dto.GenerateFileBasicDataInfo) error {
+	allowed := make(map[string]struct{})
+	log, err := h.repo.FindSucceededByName(c.Request.Context(), table.Name)
+	if err != nil {
+		return errors.New("查询历史生成记录失败: " + err.Error())
+	}
+	if log != nil {
+		var oldTable dto.CRUDTable
+		if err := json.Unmarshal(log.Table, &oldTable); err == nil {
+			oldBasic := make(map[string]dto.GenerateFileBasicDataInfo, 7)
+			for name, path := range map[string]string{
+				"model": oldTable.ModelFile, "handler": oldTable.HandlerFile, "service": oldTable.ServiceFile,
+				"repository": oldTable.RepositoryFile, "router": oldTable.RouterFile, "views": oldTable.WebViewsDir,
+			} {
+				oldBasic[name] = svcCrud.ParseGenerateFileBasicData(name, path)
+			}
+			viewsBasic := oldBasic["views"]
+			oldBasic["lang"] = svcCrud.GenerateFileBasicData("lang", viewsBasic.Path, viewsBasic.App)
+			for _, file := range generatedTargetFiles(oldTable, oldBasic) {
+				allowed[file] = struct{}{}
+			}
+		}
+	}
+
+	for _, file := range generatedTargetFiles(table, basic) {
+		exists, err := filesystem.Exists(file)
+		if err != nil {
+			return errors.New("检查生成文件失败: " + err.Error())
+		}
+		if !exists {
+			continue
+		}
+		if _, ok := allowed[file]; !ok {
+			return errors.New("生成文件已存在且不属于当前 CRUD 模块: " + file)
+		}
+	}
+	return nil
+}
+
 // Generate 生成 CRUD 代码
 func (h *Handler) Generate(c *gin.Context) {
 	if !h.checkPermission(c, []string{"crud/crud/create"}) {
@@ -327,9 +384,45 @@ func (h *Handler) Generate(c *gin.Context) {
 		return
 	}
 
+	if err := tbl.ValidateDefinition(req.Table, req.Fields); err != nil {
+		httpx.Fail(c, httpx.WithMessage("表设计数据不合法: "+err.Error()))
+		return
+	}
+	if err := svcCrud.ValidateGenerateFiles(req.Table); err != nil {
+		httpx.Fail(c, httpx.WithMessage("生成文件路径不合法: "+err.Error()))
+		return
+	}
+	if err := svcCrud.ValidateRoutePath(req.Table.RoutePath); err != nil {
+		httpx.Fail(c, httpx.WithMessage("路由路径不合法: "+err.Error()))
+		return
+	}
+
 	// 生成期间暂停 air 热更新，避免写入代码触发重编译重启导致本请求被中断
 	airx.Pause()
 	defer airx.Resume()
+
+	// 待生成文件列表
+	generateFileMap := map[string]string{
+		"model":      req.Table.ModelFile,
+		"handler":    req.Table.HandlerFile,
+		"service":    req.Table.ServiceFile,
+		"repository": req.Table.RepositoryFile,
+		"router":     req.Table.RouterFile,
+		"views":      req.Table.WebViewsDir,
+	}
+
+	// 根据前端传入的文件路径，解析和组装各生成文件的基础数据
+	generateFileBasicData := make(map[string]dto.GenerateFileBasicDataInfo, len(generateFileMap)+1)
+	for name, path := range generateFileMap {
+		generateFileBasicData[name] = svcCrud.ParseGenerateFileBasicData(name, path)
+	}
+	generateFileBasicData["lang"] = svcCrud.GenerateFileBasicData("lang", generateFileBasicData["views"].Path, generateFileBasicData["views"].App)
+
+	// 只允许覆盖本模块此前成功生成且路径一致的文件，避免借代码生成覆盖框架/业务已有源码
+	if err := h.validateGeneratedOverwrite(c, req.Table, generateFileBasicData); err != nil {
+		httpx.Fail(c, httpx.WithMessage(err.Error()))
+		return
+	}
 
 	// 记录生成日志
 	logID, err := svcCrud.CrudLog(c.Request.Context(), h.repo, dto.CrudLogData{
@@ -349,23 +442,6 @@ func (h *Handler) Generate(c *gin.Context) {
 		}
 		httpx.Fail(c, httpx.WithMessage(msg))
 	}
-
-	// 待生成文件列表
-	generateFileMap := map[string]string{
-		"model":      req.Table.ModelFile,
-		"handler":    req.Table.HandlerFile,
-		"service":    req.Table.ServiceFile,
-		"repository": req.Table.RepositoryFile,
-		"router":     req.Table.RouterFile,
-		"views":      req.Table.WebViewsDir,
-	}
-
-	// 根据前端传入的文件路径，解析和组装各生成文件的基础数据
-	generateFileBasicData := make(map[string]dto.GenerateFileBasicDataInfo, len(generateFileMap)+1)
-	for name, path := range generateFileMap {
-		generateFileBasicData[name] = svcCrud.ParseGenerateFileBasicData(name, path)
-	}
-	generateFileBasicData["lang"] = svcCrud.GenerateFileBasicData("lang", generateFileBasicData["views"].Path, generateFileBasicData["views"].App)
 
 	// 按需删除原表
 	if req.Type == "create" || req.Table.Rebuild == "Yes" {

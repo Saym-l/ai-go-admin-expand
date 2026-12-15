@@ -1,0 +1,5 @@
+# 出站网络与安全防护配置
+security:
+  # 是否允许测试邮件 / AI 接口访问 回环/RFC1918 私网地址
+  # 默认 false 以降低 SSRF 风险；确需访问内网 SMTP 或内网 AI 网关时才开启
+  allow_private_network: false

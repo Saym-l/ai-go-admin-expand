@@ -3,7 +3,7 @@
         <div v-if="config.layout.shrink && config.layout.menuCollapse" class="unfold">
             <Icon @click="onMenuCollapse" name="lucide-list-indent-increase" :color="config.getColorValue('menuActiveColor')" :size="18" />
         </div>
-        <NavTabs v-if="!config.layout.shrink" :ref="layoutNavTabsRef" />
+        <NavTabs v-if="!config.layout.shrink" :ref="setLayoutNavTabsRef" />
         <NavMenu />
     </div>
 </template>
@@ -12,7 +12,7 @@
 import NavTabs from '@/layouts/admin/components/navBar/tabs.vue'
 import NavMenu from '@/layouts/admin/components/navMenu.vue'
 import { useConfig } from '@/stores/config'
-import { layoutNavTabsRef } from '@/stores/ref'
+import { setLayoutNavTabsRef } from '@/stores/ref'
 import { showMask } from '@/utils/mask'
 
 const config = useConfig()

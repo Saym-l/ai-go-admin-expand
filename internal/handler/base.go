@@ -64,6 +64,7 @@ type HandlerConfig struct {
 	SelectFields      ActionFields         // 出入库白名单字段
 	Preloads          []repository.Preload // 预加载关联配置
 	ExtensionResolver ExtensionResolver    // 任意自定义扩展数据的解析函数
+	SortableFields    []string             // 允许拖拽排序的权重字段白名单，空时默认仅允许 weigh
 }
 
 // Option 通用控制器选项函数
@@ -121,6 +122,11 @@ func WithSelectFields(f ActionFields) Option {
 // 解析器返回值会被赋值给 service.Options.Extension
 func WithExtension(resolve ExtensionResolver) Option {
 	return func(c *HandlerConfig) { c.ExtensionResolver = resolve }
+}
+
+// WithSortableFields 设置允许拖拽排序的权重字段白名单（默认仅允许 weigh）
+func WithSortableFields(fields []string) Option {
+	return func(c *HandlerConfig) { c.SortableFields = fields }
 }
 
 // WithPreloads 设置 GORM Preload 预加载关联
@@ -311,6 +317,7 @@ func (h *Handler[T]) BuildSerOpts(c *gin.Context, action string, opts Request) s
 		OmitFields:       GetActionFields(action, h.cfg.OmitFields),
 		SelectFields:     GetActionFields(action, h.cfg.SelectFields),
 		Preloads:         h.cfg.Preloads,
+		SortableFields:   h.cfg.SortableFields,
 	}
 
 	// 解析自定义扩展数据

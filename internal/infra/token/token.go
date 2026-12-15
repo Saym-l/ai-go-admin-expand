@@ -63,6 +63,11 @@ func (m *Service) Get(ctx context.Context, token string) (*model.Token, error) {
 	return m.driver.Get(ctx, Hash(token))
 }
 
+// GetHashed 按已哈希的令牌直接获取令牌信息（用于不保存原始令牌的场景）
+func (m *Service) GetHashed(ctx context.Context, hashedToken string) (*model.Token, error) {
+	return m.driver.Get(ctx, hashedToken)
+}
+
 // Check 检查令牌是否存在且未过期
 func (m *Service) Check(ctx context.Context, token string) bool {
 	t, err := m.Get(ctx, token)
@@ -199,6 +204,7 @@ func Close() error {
 	instanceMu.Lock()
 	closed = true
 	svc := instance
+	instance = nil
 	instanceMu.Unlock()
 
 	if svc == nil {

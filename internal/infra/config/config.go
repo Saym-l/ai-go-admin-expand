@@ -157,6 +157,11 @@ type QueueConfig struct {
 	Retry  int               `mapstructure:"retry"`
 }
 
+// CRUD 代码生成模块配置
+type CrudConfig struct {
+	Enabled bool `mapstructure:"enabled"`
+}
+
 // 定时任务配置
 type CronConfig struct {
 	// 默认执行超时时间（秒），0 表示不限制；任务记录可配置 timeout 覆盖
@@ -194,6 +199,11 @@ type ThrottleConfig struct {
 	MessageContentType string              `mapstructure:"message_content_type"`
 }
 
+// 安全防护配置
+type SecurityConfig struct {
+	AllowPrivateNetwork bool `mapstructure:"allow_private_network"`
+}
+
 // 聚合配置
 type Config struct {
 	App      App
@@ -205,9 +215,11 @@ type Config struct {
 	Upload   UploadConfig
 	CDN      CDNConfig
 	Throttle ThrottleConfig
+	Security SecurityConfig
 	Redis    RedisConfig
 	Cache    CacheConfig
 	Queue    QueueConfig
+	Crud     CrudConfig
 	Cron     CronConfig
 	Log      LogConfig
 }
@@ -449,13 +461,12 @@ func GetSection[T any](key string) *T {
 		panic("config: 配置尚未初始化")
 	}
 
-	sub := v.Sub(key)
-	if sub == nil {
+	if !v.IsSet(key) {
 		panic(fmt.Sprintf("config: 配置段 %q 不存在", key))
 	}
 
 	target := new(T)
-	if err := sub.Unmarshal(target); err != nil {
+	if err := v.UnmarshalKey(key, target); err != nil {
 		panic(fmt.Sprintf("config: 解析配置段 %q 失败: %v", key, err))
 	}
 	return target

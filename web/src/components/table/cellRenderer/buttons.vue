@@ -1,5 +1,5 @@
 <template>
-    <div v-memo="[props.columnConfig]">
+    <div>
         <template v-for="(btn, idx) in columnConfig.buttons" :key="idx">
             <template v-if="btn.display ? btn.display(row, columnConfig) : true">
                 <!-- 常规按钮 -->

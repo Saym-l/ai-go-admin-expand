@@ -41,6 +41,11 @@ func (r *AdminRuleRepository) FindByPath(ctx context.Context, path string) (*mod
 	return &rule, nil
 }
 
+// FindAll 查询全部规则（不带过滤条件），用于内存中构建父子关系
+func (r *AdminRuleRepository) FindAll(ctx context.Context) ([]model.AdminRule, error) {
+	return gorm.G[model.AdminRule](r.DB()).Find(ctx)
+}
+
 // DistinctPidsByIDs 返回 ids 的所有 pid 的去重列表
 // 用于父子关系剥离等场景，NULL 的 pid 会被过滤
 func (r *AdminRuleRepository) DistinctPidsByIDs(ctx context.Context, ids []uint) ([]uint, error) {

@@ -84,12 +84,13 @@ import { upload as uploadFile } from '@/api/common'
 import { stringToArray } from '@/components/agInput/helper'
 import { arrayFullURL, fullURL, getArrayKey, getFileNameFromPath } from '@/utils/common'
 import { uuid } from '@/utils/random'
+import { openSafeURL } from '@/utils/safeUrl'
 import type { AxiosProgressEvent } from 'axios'
 import type { UploadFiles, UploadProps, UploadRawFile, UploadUserFile } from 'element-plus'
 import { ElMessage, genFileId } from 'element-plus'
 import { cloneDeep } from 'lodash-es'
 import Sortable from 'sortablejs'
-import { computed, nextTick, onMounted, reactive, useAttrs, useTemplateRef, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, useAttrs, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 // 禁用 Attributes 自动继承
@@ -137,6 +138,7 @@ const emits = defineEmits<{
 const { t } = useI18n()
 const attrs = useAttrs()
 const uploadRef = useTemplateRef('uploadRef')
+let sortableInstance: Sortable | null = null
 const wrapperRef = useTemplateRef('wrapperRef')
 
 const isImageType = computed(() => props.type == 'image' || props.type == 'images')
@@ -299,6 +301,11 @@ const onDrop = (event: DragEvent) => {
     }
 }
 
+const removeFileByUID = (files: UploadFiles, uid: number) => {
+    const index = getArrayKey(files, 'uid', uid)
+    if (index !== false) files.splice(index, 1)
+}
+
 const onElChange = (file: UploadFileExt, files: UploadFiles) => {
     // 用 files 中的对象替换 file，以便修改属性等操作
     const fileIndex = getArrayKey(files, 'uid', file.uid!)
@@ -336,13 +343,13 @@ const onElChange = (file: UploadFileExt, files: UploadFiles) => {
                 triggerEvent('success', [body, file, files])
             } else {
                 file.status = 'fail'
-                files.splice(fileIndex, 1)
+                removeFileByUID(files, file.uid!)
                 triggerEvent('error', [body, file, files])
             }
         })
         .catch((err) => {
             file.status = 'fail'
-            files.splice(fileIndex, 1)
+            removeFileByUID(files, file.uid!)
             triggerEvent('error', [err, file, files])
         })
         .finally(() => {
@@ -363,7 +370,7 @@ const onElPreview = (file: UploadFileExt) => {
     triggerEvent('preview', [file])
     if (!file || !file.serverURL) return
     if (props.type == 'file' || props.type == 'files') {
-        window.open(fullURL(file.serverURL))
+        openSafeURL(fullURL(file.serverURL))
         return
     }
     state.preview.show = true
@@ -387,7 +394,8 @@ const initSort = () => {
         if (!uploadListEl) return
         const uploadItemEls = uploadListEl.getElementsByClassName('el-upload-list__item')
         if (uploadItemEls.length < 2) return
-        Sortable.create(uploadListEl, {
+        sortableInstance?.destroy()
+        sortableInstance = Sortable.create(uploadListEl, {
             animation: 200,
             draggable: '.el-upload-list__item',
             onEnd: (evt: Sortable.SortableEvent) => {
@@ -399,6 +407,11 @@ const initSort = () => {
         })
     })
 }
+
+onBeforeUnmount(() => {
+    sortableInstance?.destroy()
+    sortableInstance = null
+})
 
 onMounted(() => {
     // 收集透传属性中的事件钩子和普通属性

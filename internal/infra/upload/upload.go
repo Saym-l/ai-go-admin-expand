@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"mime/multipart"
+	"net/http"
 	"path"
 	"regexp"
 	"strings"
@@ -71,15 +72,38 @@ func (s *Service) Upload(ctx context.Context, header *multipart.FileHeader, driv
 		return nil, fmt.Errorf("不允许的文件后缀: %s", ext)
 	}
 
-	// 读取文件内容（计算 SHA1 需要完整内容）
+	// 读取文件内容（计算 SHA1 需要完整内容）；即使 header.Size 被伪造也限制最大读取字节
 	src, err := header.Open()
 	if err != nil {
 		return nil, fmt.Errorf("打开上传文件: %w", err)
 	}
 	defer src.Close()
-	data, err := io.ReadAll(src)
+	readLimit := int64(cfg.MaxSize)
+	if readLimit <= 0 {
+		readLimit = 100 << 20
+	}
+	data, err := io.ReadAll(io.LimitReader(src, readLimit+1))
 	if err != nil {
 		return nil, fmt.Errorf("读取上传文件: %w", err)
+	}
+	if cfg.MaxSize > 0 && int64(len(data)) > int64(cfg.MaxSize) {
+		return nil, fmt.Errorf("文件大小超过最大上传限制 %s", filesystem.FormatBytes(int64(cfg.MaxSize)))
+	}
+	if len(data) == 0 {
+		return nil, fmt.Errorf("不允许上传空文件")
+	}
+
+	// 图片后缀至少校验真实内容魔数，避免把 HTML/脚本伪装成图片上传
+	if filesystem.IsImageExtension(ext) {
+		detected := http.DetectContentType(data[:min(len(data), 512)])
+		if ext == "svg" {
+			trimmed := strings.TrimSpace(string(data[:min(len(data), 512)]))
+			if !strings.HasPrefix(detected, "image/") && !strings.Contains(strings.ToLower(trimmed), "<svg") {
+				return nil, fmt.Errorf("文件内容与图片后缀不匹配")
+			}
+		} else if !strings.HasPrefix(detected, "image/") {
+			return nil, fmt.Errorf("文件内容与图片后缀不匹配")
+		}
 	}
 
 	// 按「topic + sha1」查询是否已存在（同 topic 内秒传去重）
@@ -114,8 +138,8 @@ func (s *Service) Upload(ctx context.Context, header *multipart.FileHeader, driv
 		UserType:     userType,
 		URL:          d.Url(storedFilename),
 		Name:         header.Filename,
-		Size:         header.Size,
-		Mimetype:     header.Header.Get("Content-Type"),
+		Size:         int64(len(data)),
+		Mimetype:     util.TruncateStr(header.Header.Get("Content-Type"), 64),
 		Quote:        1,
 		Driver:       driverName,
 		Sha1:         sha1Hex,
@@ -123,6 +147,7 @@ func (s *Service) Upload(ctx context.Context, header *multipart.FileHeader, driv
 		LastUploadAt: &now,
 	}
 	if err := s.repo.Save(ctx, att); err != nil {
+		_ = d.Delete(storedFilename)
 		// 并发上传同一文件：另一请求可能已插入同一 (topic, sha1) 记录，回查后按秒传处理，避免撞唯一索引报错
 		existing, findErr := s.repo.FindByTopicSha1(ctx, topic, sha1Hex)
 		if findErr == nil && existing != nil {
@@ -134,7 +159,7 @@ func (s *Service) Upload(ctx context.Context, header *multipart.FileHeader, driv
 		return nil, fmt.Errorf("入库附件: %w", err)
 	}
 
-	return s.buildResult(att.URL, header.Size, ext), nil
+	return s.buildResult(att.URL, int64(len(data)), ext), nil
 }
 
 // buildResult 构造上传结果

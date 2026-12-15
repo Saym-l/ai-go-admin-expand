@@ -15,12 +15,7 @@ const viteConfig = ({ mode }: ConfigEnv): UserConfig => {
     // dev 下同源路径（iframe 内嵌页面、静态资源等）代理到后端，
     // 如后台 iframe 菜单 /admin/queue/mon/ 经此到达 asynqmon
     const proxy = axiosBaseURL
-        ? Object.fromEntries(
-              ['/admin', '/common', '/static', '/ping'].map((p) => [
-                  p,
-                  { target: axiosBaseURL, changeOrigin: true },
-              ]),
-          )
+        ? Object.fromEntries(['/admin', '/common', '/static', '/ping'].map((p) => [p, { target: axiosBaseURL, changeOrigin: true }]))
         : undefined
 
     return {
@@ -38,7 +33,7 @@ const viteConfig = ({ mode }: ConfigEnv): UserConfig => {
             proxy,
         },
         build: {
-            cssCodeSplit: false,
+            cssCodeSplit: true,
             sourcemap: false,
             outDir: VITE_OUT_DIR,
             emptyOutDir: true,

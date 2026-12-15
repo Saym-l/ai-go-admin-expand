@@ -64,12 +64,15 @@ export function upload(params: UploadParams, config?: AxiosRequestConfig) {
     if (params.topic) form.append('topic', params.topic)
     if (params.driver) form.append('driver', params.driver)
 
-    return request<UploadResult>({
-        url: '/common/upload',
-        method: 'POST',
-        data: form,
-        ...(config ?? {}),
-    })
+    return request<UploadResult>(
+        {
+            url: '/common/upload',
+            method: 'POST',
+            data: form,
+            ...(config ?? {}),
+        },
+        { cancelDuplicate: false }
+    )
 }
 
 // ==================== 省份地区 ====================

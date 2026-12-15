@@ -18,8 +18,10 @@ import (
 
 	"gorm.io/gorm"
 
+	"github.com/ai-go-hub/ai-go-admin/internal/infra/config"
 	"github.com/ai-go-hub/ai-go-admin/internal/infra/database"
 	"github.com/ai-go-hub/ai-go-admin/internal/model"
+	"github.com/ai-go-hub/ai-go-admin/pkg/netx"
 	"github.com/ai-go-hub/ai-go-admin/pkg/util"
 )
 
@@ -37,12 +39,13 @@ var (
 
 // SMTPConfig SMTP 服务器连接配置
 type SMTPConfig struct {
-	Host         string
-	Port         int
-	User         string
-	Pass         string
-	Sender       string
-	Verification string // SSL / TLS / 空
+	Host                string
+	Port                int
+	User                string
+	Pass                string
+	Sender              string
+	Verification        string // SSL / TLS / 空
+	AllowPrivateNetwork bool   // 是否允许连接 回环/RFC1918 私网 SMTP（默认禁止，降低 SSRF 风险）
 }
 
 // Message 邮件内容
@@ -75,12 +78,13 @@ func Send(ctx context.Context, to, subject, body string, html bool) error {
 	}
 
 	cfg := SMTPConfig{
-		Host:         vals["smtp_server"],
-		Port:         port,
-		User:         vals["smtp_user"],
-		Pass:         vals["smtp_pass"],
-		Sender:       vals["smtp_sender_mail"],
-		Verification: vals["smtp_verification"],
+		Host:                vals["smtp_server"],
+		Port:                port,
+		User:                vals["smtp_user"],
+		Pass:                vals["smtp_pass"],
+		Sender:              vals["smtp_sender_mail"],
+		Verification:        vals["smtp_verification"],
+		AllowPrivateNetwork: config.Get().Security.AllowPrivateNetwork,
 	}
 	return SendWithConfig(ctx, cfg, Message{
 		To:      to,
@@ -116,7 +120,7 @@ func SendWithConfig(ctx context.Context, cfg SMTPConfig, msg Message) error {
 
 	deadline, _ := sendCtx.Deadline()
 	addr := net.JoinHostPort(host, strconv.Itoa(cfg.Port))
-	dialer := &net.Dialer{Timeout: defaultDialTimeout}
+	dialer := &net.Dialer{Timeout: defaultDialTimeout, Control: netx.Control(cfg.AllowPrivateNetwork)}
 	tlsCfg := &tls.Config{
 		ServerName: host,
 		MinVersion: tls.VersionTLS12,

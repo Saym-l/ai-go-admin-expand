@@ -6,12 +6,13 @@
 
 <script setup lang="ts">
 import { mainHeight as iframeStyle } from '@/utils/layout'
+import { safeURL } from '@/utils/safeUrl'
 import { computed, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 
 const route = useRoute()
 const loading = ref(true)
-const iframeSrc = computed(() => (route.meta.url as string) || '')
+const iframeSrc = computed(() => safeURL((route.meta.url as string) || ''))
 
 watch(iframeSrc, () => {
     loading.value = true

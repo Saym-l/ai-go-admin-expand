@@ -67,11 +67,14 @@ func SanitizeStruct(v any) error {
 		return nil
 	}
 	t := reflect.TypeOf(v)
+	if t.Kind() != reflect.Pointer {
+		return fmt.Errorf("xss: 只支持清洗结构体指针，收到类型 %s", t)
+	}
 	for t.Kind() == reflect.Pointer {
 		t = t.Elem()
 	}
 	if t.Kind() != reflect.Struct {
-		return fmt.Errorf("xss: 只支持清洗结构体，收到类型 %s", t)
+		return fmt.Errorf("xss: 只支持清洗结构体指针，收到类型 %s", t)
 	}
 	// 快速跳过: 没有任何 xss tag
 	if len(policiesOf(reflect.TypeOf(v))) == 0 {
@@ -124,9 +127,11 @@ func collectPolicies(t reflect.Type, m map[string]Policy, visited map[reflect.Ty
 		visited[t] = true
 		for _, f := range structx.FieldsOf(t) {
 			if p := policyOf(f.Tag.Get("xss")); p != PolicyNone {
-				if f.Key != "" {
-					m[f.Key] = p
+				key := f.Key
+				if key == "" {
+					key = fmt.Sprintf("#%d", f.Index)
 				}
+				m[key] = p
 			} else {
 				collectPolicies(f.Type, m, visited)
 			}

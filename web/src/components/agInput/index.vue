@@ -30,7 +30,7 @@ export default defineComponent({
         // 输入框的附加属性
         attr: {
             type: Object as PropType<InputAttr>,
-            default: () => {},
+            default: () => ({}),
         },
     },
     emits: ['update:modelValue'],

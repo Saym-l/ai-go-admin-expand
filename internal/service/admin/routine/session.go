@@ -100,6 +100,13 @@ func (s *SessionService) List(ctx context.Context, currentToken string, filter L
 	if filter.Limit < 1 {
 		filter.Limit = 10
 	}
+	if filter.Limit > 200 {
+		filter.Limit = 200
+	}
+	maxPage := int((1<<63-1)/int64(filter.Limit)) - 1
+	if filter.Page > maxPage {
+		return []*dto.SessionItem{}, total, nil
+	}
 	start := (filter.Page - 1) * filter.Limit
 	if start >= len(filtered) {
 		return []*dto.SessionItem{}, total, nil

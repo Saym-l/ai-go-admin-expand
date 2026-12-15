@@ -115,8 +115,17 @@ func extractAdmin(c *gin.Context) (*dto.AdminSession, string) {
 
 // ValidateAdminToken 校验令牌字符串并构建管理员会话，返回 (会话信息, 错误消息)
 func ValidateAdminToken(c *gin.Context, tokenStr string) (*dto.AdminSession, string) {
+	return validateAdminToken(c, token.Hash(tokenStr), tokenStr)
+}
+
+// ValidateAdminTokenHashed 按令牌哈希校验并构建管理员会话，避免调用方保存原始令牌
+func ValidateAdminTokenHashed(c *gin.Context, hashedToken string) (*dto.AdminSession, string) {
+	return validateAdminToken(c, hashedToken, "")
+}
+
+func validateAdminToken(c *gin.Context, hashedToken, sessionToken string) (*dto.AdminSession, string) {
 	// 校验令牌（与 token.Service.Check 保持同一边界：now >= ExpiredAt 即过期）
-	tk, err := token.Manager().Get(c.Request.Context(), tokenStr)
+	tk, err := token.Manager().GetHashed(c.Request.Context(), hashedToken)
 	if err != nil || tk == nil || !time.Now().Before(tk.ExpiredAt) {
 		return nil, "身份认证令牌失效，请重新登录"
 	}
@@ -128,7 +137,7 @@ func ValidateAdminToken(c *gin.Context, tokenStr string) (*dto.AdminSession, str
 
 	// 查询管理员信息
 	adminRepo := repoAdmin.NewAdminRepository()
-	admin, err := adminRepo.Get(c, repository.Options{
+	admin, err := adminRepo.Get(c.Request.Context(), repository.Options{
 		PrimaryKeyValue: strconv.FormatUint(uint64(tk.UserID), 10),
 	})
 	if err != nil {
@@ -140,5 +149,5 @@ func ValidateAdminToken(c *gin.Context, tokenStr string) (*dto.AdminSession, str
 		return nil, "账号已被禁用"
 	}
 
-	return &dto.AdminSession{Admin: admin, Token: tokenStr}, ""
+	return &dto.AdminSession{Admin: admin, Token: sessionToken}, ""
 }

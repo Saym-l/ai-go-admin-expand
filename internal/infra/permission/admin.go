@@ -109,6 +109,16 @@ func (p *Permission) Check(ctx context.Context, adminId uint, ruleNames []string
 	if len(ruleNames) == 0 {
 		return false, nil
 	}
+	seenNames := make(map[string]struct{}, len(ruleNames))
+	uniqueNames := make([]string, 0, len(ruleNames))
+	for _, name := range ruleNames {
+		if _, ok := seenNames[name]; ok {
+			continue
+		}
+		seenNames[name] = struct{}{}
+		uniqueNames = append(uniqueNames, name)
+	}
+	ruleNames = uniqueNames
 
 	// 将 op 转小写后，只能是 or 或 and
 	op = strings.ToLower(op)
@@ -241,7 +251,7 @@ func (p *Permission) GetVisibleGroupIDs(ctx context.Context, adminID uint, ruleS
 	if err != nil {
 		return nil, err
 	}
-	if len(ownedIDs) == 0 {
+	if len(ownedIDs) == 0 && !super {
 		return nil, nil
 	}
 

@@ -2,6 +2,8 @@ package admin
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"time"
@@ -19,7 +21,6 @@ import (
 	"github.com/ai-go-hub/ai-go-admin/pkg/tree"
 	"github.com/ai-go-hub/ai-go-admin/pkg/util"
 
-	"github.com/google/uuid"
 	"golang.org/x/crypto/bcrypt"
 )
 
@@ -120,8 +121,12 @@ func (s *AdminService) Login(ctx context.Context, req *dto.LoginRequest, clientI
 	// 更新登录信息
 	_ = s.repo.UpdateLoginInfo(ctx, admin.ID, clientIP)
 
-	// 使用 UUID v7 生成令牌
-	tokenStr := uuid.Must(uuid.NewV7()).String()
+	// 使用 crypto/rand 生成 256 bit 高熵令牌
+	tokenBytes := make([]byte, 32)
+	if _, err := rand.Read(tokenBytes); err != nil {
+		return nil, errors.New("生成令牌失败")
+	}
+	tokenStr := hex.EncodeToString(tokenBytes)
 
 	// 计算过期时间
 	expireCfg := config.Get().Token.Expire

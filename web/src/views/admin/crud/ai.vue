@@ -119,7 +119,7 @@ import { debounce } from 'lodash-es'
 import Prism from 'prismjs'
 import 'prismjs/components/prism-json'
 import 'prismjs/themes/prism-tomorrow.css'
-import { computed, nextTick, reactive, useTemplateRef } from 'vue'
+import { computed, nextTick, onBeforeUnmount, reactive, useTemplateRef } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { MAX_AI_RETRY, retryPrompt, systemPrompt, temperature, topP, welcome } from './ai'
 import { changeStep, type FieldItem } from './index'
@@ -534,6 +534,10 @@ const getData = () => {
     })
 }
 getData()
+
+onBeforeUnmount(() => {
+    abortController?.abort()
+})
 </script>
 
 <style scoped lang="scss">

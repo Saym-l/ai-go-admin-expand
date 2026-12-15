@@ -24,6 +24,9 @@ func TableExists(ctx context.Context, table string) bool {
 
 // DropTable 删除数据表
 func DropTable(ctx context.Context, table string) error {
+	if IsProtectedTable(table) {
+		return errors.New("不能删除系统保留表")
+	}
 	return database.DB().WithContext(ctx).
 		Exec("DROP TABLE IF EXISTS " + QuoteIdent(table)).Error
 }
@@ -224,7 +227,7 @@ func jsonbDefault(v string) string {
 		if !json.Valid([]byte(v)) {
 			return strings.ReplaceAll(v, "'", `"`)
 		}
-		return v
+		return strings.ReplaceAll(v, "'", "''")
 	}
 	// 逗号分隔形式转换 opt0,opt1 -> ["opt0","opt1"]
 	parts := strings.Split(v, ",")

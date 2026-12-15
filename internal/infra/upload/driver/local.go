@@ -39,11 +39,12 @@ func (l *Local) Save(reader io.Reader, storedFilename string) error {
 	if err != nil {
 		return fmt.Errorf("创建文件: %w", err)
 	}
-	defer dst.Close()
 	if _, err := io.Copy(dst, reader); err != nil {
+		_ = dst.Close()
+		_ = os.Remove(fullPath)
 		return fmt.Errorf("写入文件: %w", err)
 	}
-	return nil
+	return dst.Close()
 }
 
 // Delete 删除文件，文件不存在视为成功
