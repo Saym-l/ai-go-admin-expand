@@ -3,9 +3,12 @@ package auth
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/ai-go-hub/ai-go-admin/internal/model"
 	"github.com/ai-go-hub/ai-go-admin/internal/repository"
+
+	"gorm.io/plugin/dbresolver"
 )
 
 // AdminLogRepository 管理员日志仓储，嵌入通用仓储
@@ -49,4 +52,32 @@ func (r *AdminLogRepository) GetRuleTitle(ctx context.Context, name string) stri
 		return result.ParentTitle + " - " + result.Title
 	}
 	return result.Title
+}
+
+// DeleteBefore 分批删除指定时间之前的操作日志，返回删除行数；
+// 单句主库 CTE 删除避免大事务压力，同时彻底规避读写分离延迟导致的循环提前终止
+func (r *AdminLogRepository) DeleteBefore(ctx context.Context, before time.Time) (int, error) {
+	sch, err := r.Schema()
+	if err != nil {
+		return 0, err
+	}
+
+	const batchSize = 1000
+	query := fmt.Sprintf(`WITH batch AS (
+		SELECT id FROM "%s" WHERE created_at < ? LIMIT ?
+	)
+	DELETE FROM "%s" WHERE id IN (SELECT id FROM batch)`, sch.Table, sch.Table)
+
+	total := 0
+	for {
+		tx := r.DB().WithContext(ctx).Clauses(dbresolver.Write).Exec(query, before, batchSize)
+		if tx.Error != nil {
+			return total, tx.Error
+		}
+		affected := int(tx.RowsAffected)
+		total += affected
+		if affected < batchSize {
+			return total, nil
+		}
+	}
 }

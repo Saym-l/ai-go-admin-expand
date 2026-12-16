@@ -5,6 +5,7 @@ import (
 
 	"github.com/ai-go-hub/ai-go-admin/internal/dto"
 	"github.com/ai-go-hub/ai-go-admin/internal/handler"
+	"github.com/ai-go-hub/ai-go-admin/internal/infra/cache"
 	"github.com/ai-go-hub/ai-go-admin/internal/infra/config"
 	"github.com/ai-go-hub/ai-go-admin/internal/infra/permission"
 	"github.com/ai-go-hub/ai-go-admin/internal/kit/httpx"
@@ -88,10 +89,7 @@ func (h *AdminHandler) Logout(c *gin.Context) {
 	httpx.Success(c)
 }
 
-// ClearCache 清理后台缓存
-//
-// 当前后端无可清理的缓存（暂无 Redis/进程内运行时缓存层等）
-// 此接口作为契约占位，待后续引入缓存层时在此补充清理逻辑
+// ClearCache 清理后台缓存（仅清理 cache.prefix 命名空间，不影响令牌等数据）
 func (h *AdminHandler) ClearCache(c *gin.Context) {
 
 	c.Set(middleware.CtxAdminLogTitleKey, "清理缓存")
@@ -102,6 +100,11 @@ func (h *AdminHandler) ClearCache(c *gin.Context) {
 
 	if err != nil || !super {
 		httpx.Fail(c, httpx.WithCode(http.StatusForbidden), httpx.WithMessage("无权限"))
+		return
+	}
+
+	if err := cache.Manager().Clear(c.Request.Context()); err != nil {
+		httpx.Fail(c, httpx.WithMessage("清理缓存失败: "+err.Error()))
 		return
 	}
 

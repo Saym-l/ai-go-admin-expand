@@ -114,4 +114,35 @@ func TestClosedDriverReturnsErrClosed(t *testing.T) {
 	if _, _, err := svc.Get(ctx, "k"); err != ErrClosed {
 		t.Fatalf("Get err = %v, 期望 ErrClosed", err)
 	}
+	if err := svc.Clear(ctx); err != ErrClosed {
+		t.Fatalf("Clear err = %v, 期望 ErrClosed", err)
+	}
+}
+
+// TestServiceClear 校验 Clear 仅清理当前前缀下的键，不影响其他前缀
+func TestServiceClear(t *testing.T) {
+	mem := driver.NewMemory(time.Minute, 0)
+	t.Cleanup(func() { _ = mem.Close() })
+	svc := NewService(mem, "test:")
+	other := NewService(mem, "other:")
+	ctx := context.Background()
+
+	_ = svc.Set(ctx, "a", []byte("1"), 0)
+	_ = svc.Set(ctx, "b", []byte("2"), 0)
+	_ = other.Set(ctx, "k", []byte("keep"), 0)
+
+	if err := svc.Clear(ctx); err != nil {
+		t.Fatalf("Clear: %v", err)
+	}
+	for _, key := range []string{"a", "b"} {
+		if _, ok, _ := svc.Get(ctx, key); ok {
+			t.Fatalf("键 %q 应被清理", key)
+		}
+	}
+	if val, ok, _ := other.Get(ctx, "k"); !ok || string(val) != "keep" {
+		t.Fatalf("其他前缀键应保留: (%q, %v)", val, ok)
+	}
+	if _, ok, _ := mem.Get(ctx, "test:a"); ok {
+		t.Fatal("驱动层不应残留已清理前缀的键")
+	}
 }

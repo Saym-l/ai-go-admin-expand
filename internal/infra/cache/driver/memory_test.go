@@ -271,3 +271,38 @@ func TestMemoryEvictExpiredBeforeLive(t *testing.T) {
 		t.Fatalf("新键 fresh 应存在: (%q, %v)", val, ok)
 	}
 }
+
+// TestMemoryClearByPrefix 校验按前缀清理且不影响其他键，并正确维护条目计数
+func TestMemoryClearByPrefix(t *testing.T) {
+	m := NewMemory(time.Hour, 0)
+	t.Cleanup(func() { _ = m.Close() })
+	ctx := context.Background()
+
+	_ = m.Set(ctx, "a:1", []byte("1"), 0)
+	_ = m.Set(ctx, "a:2", []byte("2"), 0)
+	_ = m.Set(ctx, "b:1", []byte("3"), 0)
+
+	if err := m.Clear(ctx, "a:"); err != nil {
+		t.Fatalf("Clear: %v", err)
+	}
+	if _, ok, _ := m.Get(ctx, "a:1"); ok {
+		t.Fatal("a:1 应被清理")
+	}
+	if _, ok, _ := m.Get(ctx, "a:2"); ok {
+		t.Fatal("a:2 应被清理")
+	}
+	if val, ok, _ := m.Get(ctx, "b:1"); !ok || string(val) != "3" {
+		t.Fatalf("b:1 应保留: (%q, %v)", val, ok)
+	}
+	if len(m.items) != 1 {
+		t.Fatalf("条目数 = %d, 期望 1", len(m.items))
+	}
+
+	// 空前缀清空全部键
+	if err := m.Clear(ctx, ""); err != nil {
+		t.Fatalf("Clear 全部: %v", err)
+	}
+	if len(m.items) != 0 {
+		t.Fatalf("条目数 = %d, 期望 0", len(m.items))
+	}
+}

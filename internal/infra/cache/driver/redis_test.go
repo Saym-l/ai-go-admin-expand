@@ -129,3 +129,33 @@ func TestRedisConcurrentConsume(t *testing.T) {
 		t.Fatalf("并发消费命中数 = %d, 期望 1", count)
 	}
 }
+
+// TestRedisClearByPrefix 校验按前缀清理、保留其他键，且拒绝空前缀避免误删
+func TestRedisClearByPrefix(t *testing.T) {
+	r, _ := newTestRedis(t)
+	ctx := context.Background()
+
+	_ = r.Set(ctx, "test:clear:1", []byte("1"), time.Minute)
+	_ = r.Set(ctx, "test:clear:2", []byte("2"), time.Minute)
+	_ = r.Set(ctx, "other:keep", []byte("3"), time.Minute)
+
+	if err := r.Clear(ctx, ""); err == nil {
+		t.Fatal("空前缀清理应报错")
+	}
+	if _, ok, _ := r.Get(ctx, "test:clear:1"); !ok {
+		t.Fatal("空前缀清理失败后不应删除任何键")
+	}
+
+	if err := r.Clear(ctx, "test:clear:"); err != nil {
+		t.Fatalf("Clear: %v", err)
+	}
+	if _, ok, _ := r.Get(ctx, "test:clear:1"); ok {
+		t.Fatal("test:clear:1 应被清理")
+	}
+	if _, ok, _ := r.Get(ctx, "test:clear:2"); ok {
+		t.Fatal("test:clear:2 应被清理")
+	}
+	if val, ok, _ := r.Get(ctx, "other:keep"); !ok || string(val) != "3" {
+		t.Fatalf("其他前缀键应保留: (%q, %v)", val, ok)
+	}
+}

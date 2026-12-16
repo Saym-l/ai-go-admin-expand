@@ -25,6 +25,8 @@ type Driver interface {
 	Delete(ctx context.Context, key string) error
 	// GetDelete 原子地获取并删除键（一次性消费语义）
 	GetDelete(ctx context.Context, key string) (val []byte, ok bool, err error)
+	// Clear 删除指定前缀的全部键
+	Clear(ctx context.Context, prefix string) error
 }
 
 // Service 缓存服务，在驱动之上提供统一的 key 前缀
@@ -58,6 +60,11 @@ func (s *Service) Delete(ctx context.Context, key string) error {
 // GetDelete 原子地获取并删除键（一次性消费语义）
 func (s *Service) GetDelete(ctx context.Context, key string) ([]byte, bool, error) {
 	return s.driver.GetDelete(ctx, s.prefix+key)
+}
+
+// Clear 清理当前缓存前缀下的全部键
+func (s *Service) Clear(ctx context.Context) error {
+	return s.driver.Clear(ctx, s.prefix)
 }
 
 // Ping 校验底层驱动连通性；不支持 Ping 的驱动视为空操作
@@ -135,6 +142,7 @@ func (closedDriver) Delete(context.Context, string) error                     { 
 func (closedDriver) GetDelete(context.Context, string) ([]byte, bool, error) {
 	return nil, false, ErrClosed
 }
+func (closedDriver) Clear(context.Context, string) error { return ErrClosed }
 
 // Manager 返回全局缓存实例，首次调用时根据配置自动初始化
 func Manager() *Service {

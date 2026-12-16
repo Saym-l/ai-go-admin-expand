@@ -1,6 +1,7 @@
 package router
 
 import (
+	"github.com/ai-go-hub/ai-go-admin/internal/handler/common"
 	"github.com/ai-go-hub/ai-go-admin/internal/kit/httpx"
 	"github.com/ai-go-hub/ai-go-admin/internal/router/registry"
 
@@ -12,5 +13,6 @@ func init() {
 		r.GET("/ping", func(c *gin.Context) {
 			httpx.Success(c)
 		})
+		r.GET("/readyz", common.NewHealthHandler().Readyz)
 	})
 }

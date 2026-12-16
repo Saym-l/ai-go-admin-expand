@@ -69,6 +69,8 @@ export function upload(params: UploadParams, config?: AxiosRequestConfig) {
             url: '/common/upload',
             method: 'POST',
             data: form,
+            // 大文件上传耗时长，不设置超时以免被默认超时中断
+            timeout: 0,
             ...(config ?? {}),
         },
         { cancelDuplicate: false }

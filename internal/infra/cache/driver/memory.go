@@ -3,6 +3,7 @@ package driver
 import (
 	"container/list"
 	"context"
+	"strings"
 	"sync"
 	"time"
 )
@@ -110,6 +111,19 @@ func (m *Memory) GetDelete(_ context.Context, key string) ([]byte, bool, error) 
 		return nil, false, nil
 	}
 	return copyBytes(item.val), true, nil
+}
+
+// Clear 删除指定前缀的全部键；prefix 为空时清空全部键
+func (m *Memory) Clear(_ context.Context, prefix string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	for key, element := range m.items {
+		if strings.HasPrefix(key, prefix) {
+			m.removeElement(element)
+		}
+	}
+	return nil
 }
 
 // Close 停止后台过期键清理 goroutine 并等待退出，释放内存引用

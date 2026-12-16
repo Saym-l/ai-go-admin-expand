@@ -73,6 +73,36 @@ func (r *Redis) GetDelete(ctx context.Context, key string) ([]byte, bool, error)
 	return val, true, nil
 }
 
+// Clear 通过游标扫描删除指定前缀的全部键，避免阻塞 Redis 的 KEYS 命令
+func (r *Redis) Clear(ctx context.Context, prefix string) error {
+	if prefix == "" {
+		return errors.New("cache: 清理前缀不能为空")
+	}
+
+	const batchSize = 500
+	var keys []string
+	var cursor uint64
+	for {
+		batch, next, err := r.client.Scan(ctx, cursor, prefix+"*", batchSize).Result()
+		if err != nil {
+			return err
+		}
+		keys = append(keys, batch...)
+		cursor = next
+		if cursor == 0 {
+			break
+		}
+	}
+
+	for i := 0; i < len(keys); i += batchSize {
+		end := min(i+batchSize, len(keys))
+		if err := r.client.Unlink(ctx, keys[i:end]...).Err(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // Close 关闭 Redis 连接池
 func (r *Redis) Close() error {
 	return r.client.Close()
